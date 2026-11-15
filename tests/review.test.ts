@@ -34,6 +34,7 @@ import {
 import { fingerprint, sessionKey, withState } from '../core/state.ts';
 import { handle } from '../core/runtime.ts';
 import { runGate } from '../core/workflow/gate.ts';
+import { eventFile, readEvents, repoLogDirectory } from '../core/events.ts';
 import { fixture, runReview, fakeReviewers, start } from './review-fixture.ts';
 
 for (const [author, choices] of Object.entries(reviewerChoices)) {
@@ -112,6 +113,20 @@ test('a re-review receives the preceding findings and the first review does not'
   assert.match(second, /This is a re-review\. Round 1 by claude/);
   assert.match(second, /PREVIOUS FINDINGS \[\{"severity":"blocking","location":"source\.txt:1"/);
   assert.match(second, /"Follow-up:"/);
+});
+
+test('a review event names the chat whose gate it checked', async (t) => {
+  const root = fixture(t);
+  const task = start(root);
+  fakeReviewers(t);
+  writeFileSync(join(root, 'source.txt'), 'implementation change');
+  await runReview(root, task.task, { author: 'codex', reviewer: 'claude', round: 1 });
+  const id = basename(task.task, '.md');
+  const review = readEvents(eventFile(repoLogDirectory(root), id)).find(
+    (e) => e.kind === 'review',
+  )!;
+  assert.equal(review.gateSession, sessionKey(root, 'codex', 'review-test'));
+  assert.equal(review.session, reviewKey(readTask(loadProject(root), task.task)));
 });
 
 test('an assigned reviewer is the only one accepted and its model reaches the command', async (t) => {

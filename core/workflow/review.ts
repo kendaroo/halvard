@@ -531,6 +531,8 @@ export async function runReview(
     logEvent(project, 'review', {
       harness: author,
       session: key,
+      // The chat whose gate the review checked; the Herdr pane headers show the review there.
+      gateSession,
       task: basename(task.file, '.md'),
       reviewer,
       round,

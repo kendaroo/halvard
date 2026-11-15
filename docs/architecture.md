@@ -89,7 +89,7 @@ flowchart TB
     cli -- "Appends gate, review and task events<br/>[JSON lines]" --> runlog
     watch -- "Reads and watches every open repository's log<br/>[files, folder watch]" --> runlog
     watch -- "Reads the branch's task file and the team<br/>[files]" --> repo
-    watch -- "Publishes each branch's latest gate and review, and each pane folder's repository<br/>[Herdr shared state halvard.status, halvard.repos]" --> header
+    watch -- "Publishes each branch's and each pane chat's latest gate and review, and each pane folder's repository<br/>[Herdr shared state halvard.status, halvard.repos]" --> header
     dev -- "Runs approve and gate<br/>[shell]" --> cli
     harness -- "Loads at session start<br/>[plugin skills directory]" --> skills
     harness -- "Starts once per hook event<br/>[process, JSON on stdin and stdout]" --> hook

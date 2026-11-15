@@ -19,7 +19,7 @@ The watchtower, top to bottom, with 14px padding and 14px gaps:
 - THE SAGA: a folded block showing the event count ("16 events", or "last 20 events") and the newest line under its day; opened, every line under Today, Yesterday or "Thu 12 Nov" headers. Each line is a 40px mono time, a 46px colored tag (ENTER, BLOCK, ASK, WORD, GATE, SKALD, RUNE, SAGA, HAND, DONE) and the text, clipped to two lines.
 - "Summon the hall": a full-width amber button, shown only when the repository's `.halvard.json` holds a valid team.
 
-A pane header, left to right: the role chip when the summon opened the pane (JARL for lead, SMITH for dev, SKALD for reviewer, SEER for investigator, in amber), the program's icon and name, the branch (dim, truncated), "gate held 13:22" or "gate fell 13:22" (a date such as "12 Nov" for an earlier day) and "review passed r2" or "review blocked r1" chips, and the agent's status. Chips are 18px high, 10.5px semibold, in their color over the same color at 15% alpha.
+A pane header, left to right: the role chip when the summon opened the pane (JARL for lead, SMITH for dev, SKALD for reviewer, SEER for investigator, in amber), the program's icon and name, the branch (dim, truncated), the latest gate and review of the chat running in the pane: "gate held 13:22" or "gate fell 13:22" (a date such as "12 Nov" for an earlier day) and "review passed r2" or "review blocked r1" chips, and the agent's status. Chips are 18px high, 10.5px semibold, in their color over the same color at 15% alpha.
 
 The theme `halvard` sets the terminal palette: background `#15181d`, foreground `#ddd5c3`, cursor `#d4a84b`, selection `#3a3426`, and a muted earth-tone ANSI set (red `#d0603f`, green `#8fa86a`, yellow `#d4a84b`, blue `#6b8fb3`, magenta `#a98bb8`, cyan `#6fa8a0`).
 
@@ -51,7 +51,7 @@ The run log is Halvard's: `${HALVARD_DATA:-~/.halvard}/logs/<repo>/events.jsonl`
 
 `mods/halvard-session` (`mod.json`: `place: "none"`): the pane header. It reads props `{ pane, terminal }`, uses `panes`, `props`, `run`, `shared` and `theme`, and draws the shipped icons `mods/pane/split-right.svg`, `split-down.svg`, `zoom.svg`, `unzoom.svg`, `close.svg` and `mods/workspace-chrome/spinner.svg`.
 
-The mods talk through shared state, so only the watchtower reads the log: `halvard.status` maps each repository root to its branches' latest `{ gate, review }`; `halvard.repos` maps each pane folder to its repository root; `halvard.roles` maps pane ids to `lead`, `dev`, `reviewer` or `investigator`.
+The mods talk through shared state, so only the watchtower reads the log: `halvard.status` maps each repository root to `{ branches, terminals }`: `branches` holds each branch's latest `{ gate, review }`, and `terminals` holds, per Herdr terminal id, the same for the chat its newest `session` event names: gates whose `session` is that chat, and reviews whose `gateSession` is, since a review logs its own key as `session`. Halvard writes that id from `HC_TERMINAL_ID` when a session starts. A header uses its terminal's entry when there is one, so a new chat in a pane shows no verdicts until it runs its own gate, and falls back to `branches` otherwise; `halvard.repos` maps each pane folder to its repository root; `halvard.roles` maps pane ids to `lead`, `dev`, `reviewer` or `investigator`.
 
 `themes/halvard.json`: the colors above plus `canvas` `#0f1115`, `popover` `#1f232a`, `hover` `#242830`, `selected` `#2c3039`, `input` `#3a3f49`, `muted` `#a69f90`, `dim` `#6f6a60`, `idle` `#6f6a60`, `solid` `#d4a84b`, and `accent_foreground` and `solid_foreground` `#15181d`.
 
@@ -78,6 +78,6 @@ Plain text collapses spaces, so the mascot's art uses no-break spaces. The panel
 - A `deny` event within 10 minutes turns the mascot alarmed and names it, until a later event from the same session; a failed `gate` followed by a passing one on the same branch leaves it calm; an `ask` without an `outcome` turns it watchful; neither, calm.
 - Focusing a terminal outside a Halvard repository hides the watchtower; focusing one in a Halvard repository shows it again.
 - A task file naming the focused branch shows its card; a branch without one shows none.
-- Each pane header in that repository shows the branch's latest gate and review chips, including panes in repositories not focused since they opened.
+- Each pane header in that repository shows the branch's latest gate and review chips, including panes in repositories not focused since they opened. A pane where a new chat started shows none until that chat runs a gate or a review checks its gate.
 - With a valid `team` in `.halvard.json`, "Summon the hall" opens a `hall` tab with the panes in the positions above, each running its harness, and their headers show JARL, SMITH, SKALD and SEER. Pressing it again while that hall's lead pane is open focuses it.
 - Appending a line to a task's `<task>/events.jsonl` updates the panel and the pane headers within a few seconds.

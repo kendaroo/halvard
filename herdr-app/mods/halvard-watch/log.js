@@ -127,6 +127,24 @@ export function verdicts(events) {
   return branches;
 }
 
+// Per Herdr terminal, the latest gate and review per branch from the chat now running in it:
+// the session its newest session event names. A gate logs that chat as its session; a review
+// logs its own key as session and the chat whose gate it checked as gateSession. A new chat in
+// a pane starts with none, because its gate receipt is its own. Terminal ids are keys, so the
+// object has no prototype.
+export function terminalVerdicts(events) {
+  const current = new Map();
+  for (const e of events) {
+    if (e.kind === "session" && typeof e.terminal === "string" && e.terminal) current.set(e.terminal, e.session ?? null);
+  }
+  const terminals = Object.create(null);
+  for (const [terminal, session] of current) {
+    const chat = (e) => (e.kind === "review" ? e.gateSession : e.session) === session;
+    terminals[terminal] = verdicts(session ? events.filter(chat) : []);
+  }
+  return terminals;
+}
+
 // tone: "good", "bad", "warn", "info" or "saga", for the line's color.
 export function narrate(e) {
   const who = e.harness ?? "an agent";
