@@ -79,6 +79,27 @@ test('session starts are logged for the repository', async (t) => {
   );
 });
 
+test('a session start names the Herdr terminal it runs in, when there is one', async (t) => {
+  const root = fixture(t);
+  const previous = process.env.HC_TERMINAL_ID;
+  t.after(() => {
+    if (previous === undefined) delete process.env.HC_TERMINAL_ID;
+    else process.env.HC_TERMINAL_ID = previous;
+  });
+  process.env.HC_TERMINAL_ID = 't3d';
+  await handle('claude', { cwd: root, session_id: 's1', hook_event_name: 'SessionStart' });
+  delete process.env.HC_TERMINAL_ID;
+  await handle('claude', { cwd: root, session_id: 's2', hook_event_name: 'SessionStart' });
+  const events = readEvents(eventFile(repoLogDirectory(root), null));
+  assert.deepEqual(
+    events.map((event) => [event.session, event.terminal]),
+    [
+      [sessionKey(root, 'claude', 's1'), 't3d'],
+      [sessionKey(root, 'claude', 's2'), null],
+    ],
+  );
+});
+
 test('skill loads are logged after the call, for every way a harness loads one', async (t) => {
   const root = fixture(t);
   const after = (harness: string, tool_name: string, tool_input: object, is_error = false) =>

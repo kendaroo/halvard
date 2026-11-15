@@ -2,14 +2,15 @@
 // mood follows the guard, today's scoreboard, the skills cast on the task, a card for the
 // branch's task, the last events by day behind a fold, and a button that opens the team's
 // hall when the repository has a team. For the halvard-session pane headers it publishes, for
-// every local repository a pane is open in, each branch's latest gate and review as shared
-// "halvard.status", and each pane folder's repository as shared "halvard.repos".
+// every local repository a pane is open in, each branch's latest gate and review, and each
+// Herdr terminal's from the chat now in it, as shared "halvard.status", and each pane
+// folder's repository as shared "halvard.repos".
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { exec, focused, panes, readTextFile, run, setShared, shared, spaces, theme, watchFolder } from "herdr";
 import * as fs from "fs/promises";
-import { FEED, appendEvents, summarize, verdicts, watchShown } from "./log.js";
+import { FEED, appendEvents, summarize, terminalVerdicts, verdicts, watchShown } from "./log.js";
 import { readTeam, summon } from "./summon.js";
 import { readTask } from "./task.js";
 
@@ -377,7 +378,7 @@ export default class Watch extends View {
 
   publish(root, events) {
     const current = shared("halvard.status") ?? {};
-    const status = { ...current, [root]: verdicts(events) };
+    const status = { ...current, [root]: { branches: verdicts(events), terminals: terminalVerdicts(events) } };
     if (JSON.stringify(status) !== JSON.stringify(current)) setShared("halvard.status", status);
   }
 

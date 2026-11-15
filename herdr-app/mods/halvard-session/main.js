@@ -1,6 +1,6 @@
 // A pane header for the halvard layout. Shows the pane's team role when "Summon the hall"
 // opened it (shared "halvard.roles"), else the program; the agent's status; and for a
-// repository pane its branch with the latest gate and review from the run log (shared
+// repository pane its branch with the latest gate and review of its chat from the run log (shared
 // "halvard.status", by repository, and "halvard.repos", each pane folder's repository, both
 // written by halvard-watch). Buttons split, zoom and close the pane.
 // Props from the app: { pane, terminal }.
@@ -26,13 +26,18 @@ function icon(p, size, color) {
 }
 
 // The latest gate and review on this pane's branch, from the repository Git resolved for
-// its folder, so a nested repository never shows its parent's verdicts.
+// its folder, so a nested repository never shows its parent's verdicts. A pane whose
+// terminal started a Halvard session shows only that chat's verdicts, so a new chat never
+// wears the last one's gate; any other pane shows the branch's.
 function verdicts(p) {
   if (!p.cwd || !p.branch) return null;
   const root = (shared("halvard.repos") ?? {})[p.cwd];
   const entry = root ? (shared("halvard.status") ?? {})[root] : null;
-  // Branch names are keys; only the entry's own ones count, not Object's properties.
-  return entry && Object.hasOwn(entry, p.branch) ? entry[p.branch] : null;
+  if (!entry) return null;
+  // Terminal ids and branch names are keys; only the entry's own ones count, not Object's.
+  const terminals = entry.terminals ?? {};
+  const branches = p.terminal && Object.hasOwn(terminals, p.terminal) ? terminals[p.terminal] : entry.branches ?? {};
+  return Object.hasOwn(branches, p.branch) ? branches[p.branch] : null;
 }
 
 export default class Session extends View {

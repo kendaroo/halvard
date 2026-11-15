@@ -43,6 +43,7 @@ interface Log {
     settled: boolean;
   }): boolean | null;
   verdicts(events: Event[]): Record<string, Verdict>;
+  terminalVerdicts(events: Event[]): Record<string, Record<string, Verdict>>;
   appendEvents(before: Parsed | null, text: string): Parsed;
 }
 interface Rules {
@@ -357,6 +358,54 @@ test('the latest verdict per branch treats every branch name as a name', { skip 
   assert.deepEqual(Object.keys(v), ['__proto__', 'constructor']);
   assert.equal(v['__proto__']!.gate!.passed, true);
   assert.equal(v['constructor']!.review!.verdict, 'blocked');
+});
+
+test('a pane shows only the verdicts of the chat now in its terminal', { skip }, async () => {
+  const { log } = await load();
+  const t = log.terminalVerdicts(
+    log.parseEvents(
+      line(9, 'session', { session: 'old', terminal: 't1' }) +
+        line(8, 'gate', { session: 'old', branch: 'fix/a', passed: true }) +
+        line(7, 'review', {
+          session: 'rk',
+          gateSession: 'old',
+          branch: 'fix/a',
+          verdict: 'pass',
+          round: 2,
+        }) +
+        line(6, 'session', { session: 'other', terminal: 't2' }) +
+        line(5, 'gate', { session: 'other', branch: 'fix/a', passed: false }) +
+        line(4, 'session', { session: 'new', terminal: 't1' }) +
+        line(3, 'session', { session: 'none', terminal: null }) +
+        line(2, 'session', { session: 'proto', terminal: '__proto__' }),
+    ),
+  );
+  assert.equal(Object.getPrototypeOf(t), null);
+  assert.deepEqual(Object.keys(t), ['t1', 't2', '__proto__']);
+  // The new chat in t1 has run no gate, so the old chat's pass does not follow it.
+  assert.deepEqual({ ...t['t1'] }, {});
+  assert.equal(t['t2']!['fix/a']!.gate!.passed, false);
+  assert.equal(t['t2']!['fix/a']!.review, undefined);
+  assert.deepEqual({ ...t['__proto__'] }, {});
+
+  const resumed = log.terminalVerdicts(
+    log.parseEvents(
+      line(3, 'session', { session: 'same', terminal: 't1' }) +
+        line(2, 'gate', { session: 'same', branch: 'fix/a', passed: true }) +
+        line(2, 'review', {
+          session: 'rk',
+          gateSession: 'same',
+          branch: 'fix/a',
+          verdict: 'pass',
+          round: 1,
+        }) +
+        line(1, 'session', { session: 'same', terminal: 't3' }),
+    ),
+  );
+  // A chat resumed in another pane takes its verdicts along; a review counts for the chat
+  // whose gate it checked, not for its own review key.
+  assert.equal(resumed['t3']!['fix/a']!.gate!.passed, true);
+  assert.equal(resumed['t3']!['fix/a']!.review!.verdict, 'pass');
 });
 
 test('a log read parses only appended lines and rereads a rewritten file', { skip }, async () => {

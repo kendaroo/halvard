@@ -281,7 +281,11 @@ export async function handle(harness: string | undefined, raw: unknown): Promise
       logEvent(project, kind, {
         harness: harness!,
         session,
-        ...(kind === 'session' ? { repoLevel: true } : {}),
+        // Herdr sets HC_TERMINAL_ID in each terminal; the pane headers use it to show
+        // only the verdicts of the chat now running in their pane.
+        ...(kind === 'session'
+          ? { repoLevel: true, terminal: process.env.HC_TERMINAL_ID || null }
+          : {}),
         ...(kind === 'deny' || kind === 'ask'
           ? {
               tool: payload.tool_name ?? null,
