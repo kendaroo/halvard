@@ -7,16 +7,16 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { exec, focused, panes, readTextFile, setShared, shared, spaces, theme, watchFolder } from "herdr";
+import { exec, focused, panes, readTextFile, run, setShared, shared, spaces, theme, watchFolder } from "herdr";
 import * as fs from "fs/promises";
-import { FEED, appendEvents, summarize, verdicts } from "./log.js";
+import { FEED, appendEvents, summarize, verdicts, watchShown } from "./log.js";
 import { readTeam, summon } from "./summon.js";
 import { readTask } from "./task.js";
 
 const FACES = {
   calm: { eyes: "^   ^", mouth: " \\_/ ", says: "calm: nothing stirs in the hall" },
   watchful: { eyes: "-   o", mouth: " ___ ", says: null },
-  alarmed: { eyes: "O   O", mouth: " !!! ", says: "alarmed: the guardian struck" },
+  alarmed: { eyes: "O   O", mouth: " !!! ", says: null },
 };
 
 // Text is cut at a word, with an ellipsis, to at most this many characters.
@@ -113,6 +113,10 @@ export default class Watch extends View {
     this.shown = undefined;
     this.root = null;
     this.dir = null;
+    // Whether the repository uses Halvard: it has a .halvard.json or a run log.
+    this.halvard = false;
+    // Whether this mod last showed (true) or hid (false) its block; undefined before the first.
+    this.visible = undefined;
     this.team = null;
     this.task = null;
     this.taskKey = null;
@@ -147,6 +151,8 @@ export default class Watch extends View {
       }
       this.follow(cx, true);
       this.discover(cx);
+      // Hidden, the block keeps its timers, so this also shows it again.
+      this.place();
     });
     // Moods and open requests age out after ten minutes.
     cx.timer.every(30000, (cx) => cx.notify());
@@ -176,6 +182,7 @@ export default class Watch extends View {
         this.shown = null;
         this.root = null;
         this.dir = null;
+        this.halvard = false;
         this.team = null;
         this.events = [];
         cx.notify();
@@ -189,11 +196,14 @@ export default class Watch extends View {
       if (this.cwd !== cwd) return;
       const dir = root ? await logDir(this.logs, root) : null;
       const team = root ? await readTeam(root) : null;
+      const config = root ? (await readTextFile(`${root}/.halvard.json`)) != null : false;
       if (this.cwd !== cwd) return;
+      this.halvard = Boolean(dir) || config;
       const changed = this.shown !== cwd || JSON.stringify(team) !== JSON.stringify(this.team);
       this.team = team;
       this.shown = cwd;
       if (root === this.root && dir === this.dir) {
+        this.place();
         if (changed) cx.notify();
         return;
       }
@@ -208,8 +218,23 @@ export default class Watch extends View {
         this.publish(root, events);
         this.watch(cx, root, dir);
       }
+      this.place();
       cx.notify();
     });
+  }
+
+  // Shows the watchtower in a repository that uses Halvard and hides it elsewhere. It acts
+  // only when that changes, so a panel the user shows or hides by hand stays so until then.
+  place() {
+    const shown = watchShown({
+      remote: this.remote,
+      root: this.root,
+      halvard: this.halvard,
+      settled: this.shown !== undefined && this.cwd === this.shown,
+    });
+    if (shown === null || shown === this.visible) return;
+    this.visible = shown;
+    run(shown ? "layout.show" : "layout.hide", { id: "watchtower" });
   }
 
   refreshTask(cx) {
@@ -373,7 +398,13 @@ export default class Watch extends View {
   mascot(t, mood, s) {
     const face = FACES[mood];
     const color = mood === "alarmed" ? t.blocked : mood === "watchful" ? t.accent : t.done;
-    const says = face.says ?? `watchful: ${s.open === 1 ? "1 request awaits" : `${s.open} requests await`} your word`;
+    // Alarmed names the newest problem still unsettled, and how many more there are.
+    const more = s.alarms > 1 ? ` (+${s.alarms - 1} more)` : "";
+    const says =
+      face.says ??
+      (mood === "alarmed"
+        ? `alarmed: ${s.alarm?.text ?? "the guardian struck"}${more}`
+        : `watchful: ${s.open === 1 ? "1 request awaits" : `${s.open} requests await`} your word`);
     // Text collapses ordinary spaces, so the art uses no-break spaces to keep its shape.
     const art = ["  .-----.  ", ` / ${face.eyes} \\ `, ` \\ ${face.mouth} / `, " /|||||||\\ "].map((line) =>
       line.replaceAll(" ", " "),

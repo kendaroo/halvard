@@ -26,8 +26,53 @@ export function parseEvents(text) {
 }
 
 const granted = (e) => e.kind === "outcome" && (e.outcome === "approved" || e.outcome === "host-allowed");
-const alarm = (e) =>
-  e.kind === "deny" || (e.kind === "gate" && e.passed === false) || (e.kind === "review" && e.verdict === "blocked");
+const failed = (e) => (e.kind === "gate" && e.passed === false) || (e.kind === "review" && e.verdict === "blocked");
+const passed = (e, kind) => e.kind === kind && (kind === "gate" ? e.passed === true : e.verdict === "pass");
+// A failure on a task is settled by a pass on that task; one without a task, by a pass on its
+// branch, whatever task that pass has since; one with neither, by a pass with neither.
+const settles = (fail, pass) =>
+  fail.task ? pass.task === fail.task : fail.branch ? pass.branch === fail.branch : !pass.task && !pass.branch;
+
+// The recent problems nothing has settled since, oldest first. A failed gate or blocked review
+// stays until a later pass of the same kind settles it; a denial stays until its session logs
+// any later event (a request, an answer, a skill, a gate or a review). Allowed tool calls are
+// not logged, so they do not settle a denial. Walking back from the newest event finds what
+// came later in one pass. The log itself is never changed.
+export function alarms(events, now) {
+  const open = [];
+  const passes = [];
+  const sessions = new Set();
+  for (let i = events.length - 1; i >= 0 && events[i].time >= now - RECENT; i--) {
+    const e = events[i];
+    if (failed(e)) {
+      if (!passes.some((p) => passed(p, e.kind) && settles(e, p))) open.push(problem(e));
+    } else if (e.kind === "deny" && !(e.session && sessions.has(e.session))) {
+      open.push(problem(e));
+    }
+    if (passed(e, "gate") || passed(e, "review")) passes.push(e);
+    if (e.session) sessions.add(e.session);
+  }
+  return open.reverse();
+}
+
+function problem(e) {
+  const on = e.branch ? ` on ${e.branch}` : "";
+  const text =
+    e.kind === "gate"
+      ? `the gate fell${on}${e.reason ? `: ${e.reason}` : ""}, and has not held since`
+      : e.kind === "review"
+        ? `the skald blocked round ${e.round ?? "?"}${on}, and no review has passed since`
+        : `the guardian blocked ${e.harness ?? "an agent"}${e.tool ? ` (${e.tool})` : ""}; nothing logged from it since`;
+  return { kind: e.kind, time: e.time, text };
+}
+
+// Whether the watchtower should show: only for a local repository that uses Halvard. While
+// the focused folder's repository is still being looked up, null: nothing changes yet.
+export function watchShown({ remote, root, halvard, settled }) {
+  if (remote) return false;
+  if (!settled) return null;
+  return Boolean(root) && halvard === true;
+}
 
 // task: the id of the focused branch's task file, or null; the runes count its events.
 export function summarize(events, now, task) {
@@ -36,7 +81,9 @@ export function summarize(events, now, task) {
   const recent = events.filter((e) => e.time >= now - RECENT);
   const answered = new Set(events.filter((e) => e.kind === "outcome").map((e) => e.request));
   const open = recent.filter((e) => e.kind === "ask" && !answered.has(e.request)).length;
-  const mood = recent.some(alarm) ? "alarmed" : open > 0 ? "watchful" : "calm";
+  const unsettled = alarms(events, now);
+  const alarm = unsettled.at(-1) ?? null;
+  const mood = alarm ? "alarmed" : open > 0 ? "watchful" : "calm";
 
   const gates = events.filter((e) => e.kind === "gate");
   let streak = 0;
@@ -64,7 +111,7 @@ export function summarize(events, now, task) {
     .map(([name, count]) => ({ name, count }))
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 
-  return { mood, open, streak, score, branches, task, skills, feed: events.slice(-FEED).map(narrate) };
+  return { mood, alarm, alarms: unsettled.length, open, streak, score, branches, task, skills, feed: events.slice(-FEED).map(narrate) };
 }
 
 // The latest gate and review per branch, for the pane headers. Branch names are keys, so the

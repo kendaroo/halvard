@@ -190,43 +190,82 @@ test('without a dialog the tool falls back to the text approval and approves not
   assert.equal((await call(root, 'codex', 'PreToolUse', ...commit)).decision, undefined);
 });
 
-test('a session switched to no approval prompts gets the text approval, not a dialog', async (t) => {
+// Codex Full Access shows a form with fields only in an app with standard form input, which it
+// never tells MCP servers; elsewhere it declines. The dialog is sent either way.
+test('a session without approval prompts still gets the dialog, and only Approve once approves', async (t) => {
   const root = fixture(t);
-  const approve = { action: 'accept', content: { decision: 'approve_once' } };
-  // The config file still says never; the live mode the hook recorded decides.
   const dir = mkdtempSync(join(tmpdir(), 'codex-config-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // The config file still says never; the live mode the hook recorded decides.
   const never = join(dir, 'never.toml');
   writeFileSync(never, 'approval_policy = "never"\n');
   const guardian = join(dir, 'guardian.toml');
   writeFileSync(guardian, 'approvals_reviewer = "guardian_subagent"\n');
-  const files = [never];
-  for (const mode of ['bypassPermissions', 'dontAsk']) {
+  const approve = { action: 'accept', content: { decision: 'approve_once' } };
+  const ask = async (mode: string) => {
     const result = await call(root, 'codex', 'PreToolUse', ...commit, {
       session_id: 'test-session',
       permission_mode: mode,
     });
-    const { tool, sent } = await client(t, root, approve, { files });
-    const answer = await tool({ request: result.request });
+    assert.equal(result.decision, 'ask');
+    return result.request!;
+  };
+  const dialogs = (sent: Record<string, unknown>[]) =>
+    sent.filter((message) => message.method === 'elicitation/create').length;
+  for (const mode of ['bypassPermissions', 'dontAsk']) {
+    // An app with standard form input shows the form; Approve once allows one retry.
+    const id = await ask(mode);
+    const shown = await client(t, root, approve, { files: [never] });
+    const result = await shown.tool({ request: id });
+    assert.equal(result.error, false, result.text);
+    assert.equal(dialogs(shown.sent), 1);
+    assert.equal((await call(root, 'codex', 'PreToolUse', ...commit)).decision, undefined);
+    assert.equal((await call(root, 'codex', 'PreToolUse', ...commit)).decision, 'ask');
+
+    // Any other app declines the form by itself: blocked, explained, text approval kept.
+    const declinedId = await ask(mode);
+    const declined = await client(t, root, { action: 'decline' }, { files: [never] });
+    const answer = await declined.tool({ request: declinedId });
     assert.equal(answer.error, true);
-    assert.match(answer.text, new RegExp(`\\(${mode}\\).*approve halvard ${result.request}`, 's'));
-    assert.equal(sent.filter((message) => message.method === 'elicitation/create').length, 0);
+    assert.equal(dialogs(declined.sent), 1);
+    assert.match(answer.text, new RegExp(`\\(${mode}\\)`));
+    assert.match(answer.text, /openai\/standard-form-input/);
+    assert.match(answer.text, new RegExp(`approve halvard ${declinedId}`));
+    assert.equal(outcomes(root).at(-1)?.outcome, 'declined');
+    assert.equal((await call(root, 'codex', 'PreToolUse', ...commit)).decision, 'ask');
+
+    // An answer without the explicit choice is no consent.
+    for (const empty of [
+      { action: 'accept', content: {} },
+      { action: 'accept' },
+      { action: 'accept', content: { decision: 'approve' } },
+    ]) {
+      const emptyId = await ask(mode);
+      const { tool } = await client(t, root, empty, { files: [never] });
+      assert.equal((await tool({ request: emptyId })).error, true);
+      assert.equal(outcomes(root).at(-1)?.outcome, 'cancelled');
+      assert.equal((await call(root, 'codex', 'PreToolUse', ...commit)).decision, 'ask');
+    }
+
+    // An automatic reviewer still blocks the dialog, and another session sees nothing.
+    const guarded = await ask(mode);
+    const reviewed = await client(t, root, approve, { files: [guardian] });
+    assert.match((await reviewed.tool({ request: guarded })).text, /automatic approval/);
+    const other = await client(t, root, approve, { files: [never] });
+    assert.match(
+      (await other.tool({ request: guarded }, { sessionId: 'other-session' })).text,
+      /another session/,
+    );
+    assert.equal(dialogs(reviewed.sent) + dialogs(other.sent), 0);
+    assert.equal((await call(root, 'codex', 'PreToolUse', ...commit)).decision, 'ask');
   }
-  // The same operation asked again after the user restores prompts shows the dialog.
-  const again = await call(root, 'codex', 'PreToolUse', ...commit, {
-    session_id: 'test-session',
-    permission_mode: 'default',
+  // The text approval still works for a declined request.
+  const last = await ask('bypassPermissions');
+  await (await client(t, root, { action: 'decline' }, { files: [never] })).tool({ request: last });
+  const { context } = await call(root, 'codex', 'UserPromptSubmit', undefined, undefined, {
+    prompt: `approve halvard ${last}`,
   });
-  // An automatic reviewer still blocks the dialog whatever the live mode.
-  const reviewed = await client(t, root, approve, { files: [guardian] });
-  assert.match((await reviewed.tool({ request: again.request })).text, /automatic approval/);
-  assert.equal(
-    reviewed.sent.filter((message) => message.method === 'elicitation/create').length,
-    0,
-  );
-  const { tool, sent } = await client(t, root, approve, { files });
-  assert.match((await tool({ request: again.request })).text, /approved request/);
-  assert.equal(sent.filter((message) => message.method === 'elicitation/create').length, 1);
+  assert.match(context!, /Approved workflow request/);
   assert.equal((await call(root, 'codex', 'PreToolUse', ...commit)).decision, undefined);
 });
 

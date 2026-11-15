@@ -25,6 +25,9 @@ interface Verdict {
 }
 interface Summary {
   mood: string;
+  alarm: { kind: string; text: string; time: number } | null;
+  alarms: number;
+  feed: unknown[];
   open: number;
   streak: number;
   score: Record<string, number>;
@@ -33,6 +36,12 @@ interface Summary {
 interface Log {
   parseEvents(text: string): Event[];
   summarize(events: Event[], now: number, task: string | null): Summary;
+  watchShown(state: {
+    remote: boolean;
+    root: string | null;
+    halvard: boolean;
+    settled: boolean;
+  }): boolean | null;
   verdicts(events: Event[]): Record<string, Verdict>;
   appendEvents(before: Parsed | null, text: string): Parsed;
 }
@@ -180,6 +189,133 @@ test(
     assert.equal(mood(line(20, 'ask', { request: 'r1' })), 'calm');
   },
 );
+
+test(
+  'a settled problem no longer alarms the mascot, and the alarm says what is unsettled',
+  { skip },
+  async () => {
+    const { log } = await load();
+    const summary = (text: string) => log.summarize(log.parseEvents(text), NOW, null);
+    const mood = (text: string) => summary(text).mood;
+    const a = { branch: 'feat/a' };
+    const b = { branch: 'feat/b' };
+    // A later pass in the same scope settles a failed gate or blocked review.
+    assert.equal(
+      mood(line(5, 'gate', { ...a, passed: false }) + line(2, 'gate', { ...a, passed: true })),
+      'calm',
+    );
+    assert.equal(
+      mood(
+        line(5, 'review', { ...a, verdict: 'blocked', round: 1 }) +
+          line(2, 'review', { ...a, verdict: 'pass', round: 2 }),
+      ),
+      'calm',
+    );
+    // A pass of the other kind, or on another branch or task, settles nothing.
+    assert.equal(
+      mood(line(5, 'gate', { ...a, passed: false }) + line(2, 'review', { ...a, verdict: 'pass' })),
+      'alarmed',
+    );
+    assert.equal(
+      mood(line(5, 'gate', { ...a, passed: false }) + line(2, 'gate', { ...b, passed: true })),
+      'alarmed',
+    );
+    assert.equal(
+      mood(
+        line(5, 'review', { ...a, task: 't1', verdict: 'blocked' }) +
+          line(2, 'review', { ...a, task: 't2', verdict: 'pass' }),
+      ),
+      'alarmed',
+    );
+    assert.equal(
+      mood(
+        line(5, 'review', { ...a, task: 't1', verdict: 'blocked' }) +
+          line(2, 'review', { task: 't1', verdict: 'pass' }),
+      ),
+      'calm',
+    );
+    // A pass before the failure does not settle it.
+    assert.equal(
+      mood(line(5, 'gate', { ...a, passed: true }) + line(2, 'gate', { ...a, passed: false })),
+      'alarmed',
+    );
+    // A denial settles once its session moves on; another session's work does not settle it.
+    assert.equal(
+      mood(line(5, 'deny', { session: 's1' }) + line(2, 'skill', { session: 's1', skill: 'x' })),
+      'calm',
+    );
+    assert.equal(
+      mood(line(5, 'deny', { session: 's1' }) + line(2, 'skill', { session: 's2', skill: 'x' })),
+      'alarmed',
+    );
+    // A denial settles with its own session's later request; one without a session stays.
+    assert.equal(
+      mood(
+        line(5, 'deny', { session: 's1' }) +
+          line(2, 'ask', { session: 's1', request: 'r' }) +
+          line(1, 'outcome', { session: 's1', request: 'r', outcome: 'expired' }),
+      ),
+      'calm',
+    );
+    assert.equal(
+      mood(line(5, 'deny') + line(2, 'skill', { session: 's2', skill: 'x' })),
+      'alarmed',
+    );
+    // A failure before the task file existed is settled by a pass on its branch with the task.
+    assert.equal(
+      mood(
+        line(5, 'gate', { ...a, passed: false }) +
+          line(2, 'gate', { ...a, task: 't1', passed: true }),
+      ),
+      'calm',
+    );
+    // A failure with neither task nor branch is settled only by a pass with neither.
+    assert.equal(
+      mood(line(5, 'gate', { passed: false }) + line(2, 'gate', { ...a, passed: true })),
+      'alarmed',
+    );
+    assert.equal(
+      mood(line(5, 'gate', { passed: false }) + line(2, 'gate', { passed: true })),
+      'calm',
+    );
+    // An unsettled problem older than ten minutes is history, not an alarm.
+    assert.equal(mood(line(20, 'gate', { ...a, passed: false })), 'calm');
+    // The alarm names the newest unsettled problem and counts the rest.
+    const s = summary(
+      line(6, 'deny', { session: 's1', harness: 'codex', tool: 'Bash' }) +
+        line(4, 'gate', { ...a, passed: false, reason: 'npm test' }),
+    );
+    assert.equal(s.alarms, 2);
+    assert.equal(s.alarm?.kind, 'gate');
+    assert.match(s.alarm!.text, /gate fell on feat\/a: npm test/);
+    assert.equal(summary('').alarm, null);
+    const denied = summary(line(3, 'deny', { session: 's1', harness: 'codex', tool: 'Bash' }));
+    assert.match(denied.alarm!.text, /guardian blocked codex \(Bash\)/);
+    // Settling keeps the history: today's tallies still count the failure and the denial.
+    const settled = summary(
+      line(6, 'deny', { session: 's1' }) +
+        line(5, 'gate', { ...a, passed: false }) +
+        line(2, 'gate', { ...a, passed: true, session: 's1' }),
+    );
+    assert.equal(settled.mood, 'calm');
+    assert.equal(settled.score.fell, 1);
+    assert.equal(settled.score.blocked, 1);
+    assert.equal(settled.feed.length, 3);
+  },
+);
+
+test('the watchtower shows only for a local repository that uses Halvard', { skip }, async () => {
+  const { log } = await load();
+  const shown = (state: Partial<Parameters<typeof log.watchShown>[0]>) =>
+    log.watchShown({ remote: false, root: '/r', halvard: true, settled: true, ...state });
+  assert.equal(shown({}), true);
+  assert.equal(shown({ halvard: false }), false);
+  assert.equal(shown({ root: null, halvard: false }), false);
+  assert.equal(shown({ remote: true }), false);
+  // While a folder is being looked up, nothing changes.
+  assert.equal(shown({ settled: false }), null);
+  assert.equal(shown({ settled: false, remote: true }), false);
+});
 
 test('the scoreboard counts today, the streak and the runes of the task', { skip }, async () => {
   const { log } = await load();

@@ -12,7 +12,8 @@ import { findPendingRequest, sessionKey, withState } from './state.ts';
 // it asks Codex to show an elicitation form to the user, and only the answer Codex sends
 // back, never the tool's arguments or the agent's text, can approve the request. Anything
 // short of an explicit "Approve once" leaves the operation blocked, and the text approval
-// (approve halvard <id>) keeps working.
+// (approve halvard <id>) keeps working. In Full Access the dialog is still sent: a Codex app
+// with standard form input shows it, and any other declines it, which leaves the text approval.
 
 const PROTOCOL = '2025-06-18';
 
@@ -139,14 +140,11 @@ export function approvalServer({
     if (!elicitation) {
       return fallback(id, 'This Codex session cannot show approval dialogs.');
     }
-    // The config files miss a mode the user picked in the session, such as Full Access,
-    // under which Codex declines the form by itself; the hook recorded the live mode.
-    if (pending.mode === 'bypassPermissions' || pending.mode === 'dontAsk') {
-      return fallback(
-        id,
-        `This Codex session runs without approval prompts (${pending.mode}), so it would decline the dialog.`,
-      );
-    }
+    // A live mode without approval prompts (Codex Full Access) does not stop the dialog.
+    // Codex then shows a form with fields only when its frontend declared standard form
+    // input, a client capability it never passes to MCP servers, and declines it otherwise.
+    // It cannot accept this form by itself, so the dialog is sent and the answer decides.
+    const promptless = pending.mode === 'bypassPermissions' || pending.mode === 'dontAsk';
     const blocked = dialogBlocked(configFiles(project.root), Boolean(pending.mode));
     if (blocked) return fallback(id, blocked);
     let branch = 'unknown';
@@ -183,6 +181,8 @@ export function approvalServer({
     const result = (answer.result ?? {}) as Elicited;
     // Only an explicit choice approves. Codex accepts a form with no fields by itself, so
     // the form has a required field without a default, and an empty accept is no answer.
+    // The form carries no approval-kind _meta either: Codex never shows such a form in Full
+    // Access.
     if (result.action === 'accept' && result.content?.decision === 'approve_once') {
       const { outcome, message } = await approve(
         project,
@@ -212,9 +212,11 @@ export function approvalServer({
     return text(
       rejected
         ? `The user rejected request ${id.slice(0, 12)}. Do not retry the operation; ask the user how to proceed.`
-        : declined
-          ? `The approval dialog was declined, by the user or by Codex's approval policy. The operation stays blocked. Ask the user how to proceed; they can approve it by sending exactly: approve halvard ${id}`
-          : `The approval dialog was cancelled without an answer. The operation stays blocked. Ask the user how to proceed; they can approve it by sending exactly: approve halvard ${id}`,
+        : declined && promptless
+          ? `The approval dialog was declined: by the user, or by Codex, which in a session without approval prompts (${pending.mode}) shows it only when its app supports standard form input (openai/standard-form-input). The operation stays blocked. Ask the user how to proceed; they can approve it by sending exactly: approve halvard ${id}`
+          : declined
+            ? `The approval dialog was declined, by the user or by Codex's approval policy. The operation stays blocked. Ask the user how to proceed; they can approve it by sending exactly: approve halvard ${id}`
+            : `The approval dialog was cancelled without an answer. The operation stays blocked. Ask the user how to proceed; they can approve it by sending exactly: approve halvard ${id}`,
       true,
     );
   }
