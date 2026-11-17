@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-import { handle } from '../core/runtime.ts';
-import { hookOutput, hostHarness, toHookPayload } from '../core/harnesses/index.ts';
+import { hookCompileCache } from '../core/hook-cache.ts';
 
 try {
+  hookCompileCache();
+  const { handle } = await import('../core/runtime.ts');
+  const { hookOutput, hostHarness, toHookPayload } = await import('../core/harnesses/index.ts');
   let raw = '';
   process.stdin.setEncoding('utf8');
   for await (const chunk of process.stdin) {

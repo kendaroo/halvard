@@ -1,5 +1,5 @@
 import type { WorkflowState } from './types.ts';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, hash as hashBytes, randomUUID } from 'node:crypto';
 import {
   closeSync,
   existsSync,
@@ -255,13 +255,16 @@ export function fingerprint(
       add('non-file');
       continue;
     }
-    const fileHash = createHash('sha256');
     const override = overrides?.get(file);
     if (override !== undefined) {
-      fileHash.update(override);
-      add(fileHash.digest('hex'));
+      add(hashBytes('sha256', override, 'hex'));
       continue;
     }
+    if (stat.size <= buffer.length) {
+      add(hashBytes('sha256', readFileSync(file), 'hex'));
+      continue;
+    }
+    const fileHash = createHash('sha256');
     const fd = openSync(file, 'r');
     try {
       let n;
