@@ -48,8 +48,8 @@
     "typecheck": "tsc",
     "test": "npm run typecheck && node --test tests/*.test.ts",
     "verify-install": "node scripts/verify-install.ts",
-    "format": "prettier --write \"**/*.ts\"",
-    "format:check": "prettier --check \"**/*.ts\"",
+    "format": "prettier --write \"**/*.ts\" \"**/contracts.js\" \"**/requests.js\"",
+    "format:check": "prettier --check \"**/*.ts\" \"**/contracts.js\" \"**/requests.js\"",
     "verify-hosts": "node scripts/verify-hosts.ts"
   },
   "pi": {

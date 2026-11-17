@@ -428,7 +428,9 @@ Update the diagram and the table in the same change when you add, remove or rena
 
 A Team pane review is prepared before the reviewer reads. `preparePaneReview` stores task/review-cycle/round/author/reviewer/tree/gate identity in private state and publishes its request in the task workspace. The verdict echoes request ID and tree; recording checks the entire binding. Output cannot overwrite trusted review-record metadata. Successful status-only completion records the resulting tree after the tool succeeds, then removes Team enforcement and logs completion. A failed tool does neither.
 
-`core/shared/lock.ts` owns lock acquisition, serialized stale-owner recovery and ownership-bound release for workflow state and factory. `core/config/contracts.js` and `core/shared/requests.js` are data-only modules shared verbatim with the Herdr mod, with declarations for TypeScript and parity tests. There is no build step.
+Completion correlates pre-tool and post-tool inputs after adapter normalization and recursive object-key sorting. Equivalent JSON field orderings retain the same identity; the complete input, successful tool outcome and expected resulting tree must still match before completion is recorded.
+
+`core/shared/lock.ts` owns lock acquisition, serialized stale-owner recovery and ownership-bound release for workflow state and factory. `core/config/contracts.js` and `core/shared/requests.js` are data-only modules shared verbatim with the Herdr mod. TypeScript checks their implementations through JSDoc, declarations describe their public contracts, formatting checks both copies and parity tests prevent drift. There is no build step.
 
 The lock owner hard link remains until release to prevent inode reuse from making an obsolete release token match a replacement. A crashed owner can leave a private `.owner` file; a crash during reclamation can leave a `.reclaim` guard and waiters fail closed. Remove leftover recovery artifacts only after confirming every relevant runner has stopped.
 

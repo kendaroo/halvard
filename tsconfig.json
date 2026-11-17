@@ -10,12 +10,16 @@
     "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true,
     "noEmit": true,
+    "allowJs": true,
+    "checkJs": true,
     "types": [
       "node"
     ]
   },
   "include": [
     "core/**/*.ts",
+    "core/config/contracts.js",
+    "core/shared/requests.js",
     "adapters/**/*.ts",
     "bin/**/*.ts",
     "scripts/**/*.ts",

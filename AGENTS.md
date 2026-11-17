@@ -10,7 +10,11 @@ Work on feature or fix branches. Preserve dirty work. Never commit, push or
 publish without explicit user approval. Do not enable hook trust automatically.
 
 Install development tools with npm ci --omit=peer. Source and tests are strict
-TypeScript in the existing directories, and Node runs the .ts files directly:
+TypeScript in the existing directories, except core/config/contracts.js and
+core/shared/requests.js: these data-only modules use checked JSDoc types and are
+copied verbatim into Herdr, which loads JavaScript. Typecheck checks their bodies
+and formatting checks both copies; keep their .d.ts contracts consistent.
+Node runs the .ts files directly:
 there is no build step and no dist/. Use only erasable syntax (no enums,
 namespaces or parameter properties). npm run typecheck runs tsc without emit;
 npm test typechecks first. Keep .ts relative imports and shared core/types.ts
