@@ -34,7 +34,7 @@ const inside = (root) => (pane) => {
 };
 
 // Returns null when the hall opened or was already open, else what stopped it.
-export async function summon(root, cx) {
+async function openHall(root, cx) {
   const team = await readTeam(root);
   if (!team) return `This repository has no valid team. Save one with: ${TEAM_HELP}`;
 
@@ -81,14 +81,17 @@ export async function summon(root, cx) {
   const lead = inHall("lead")?.pane ?? (existing ? await split(existing.pane, "left", team.lead) : await newPane("tab.new", { name: "hall", folder: root, argv: [command(team.lead)] }, null));
   if (!lead) return `Herdr did not open the hall tab. Is ${command(team.lead)} installed and on PATH?`;
   hall = panes().find((p) => p.pane === lead)?.tab ?? null;
-  roles[lead] = "lead";
+  const saveRole = (pane, role) => {
+    roles[pane] = role;
+    setShared("halvard.roles", { ...(shared("halvard.roles") ?? {}), [pane]: role });
+  };
+  saveRole(lead, "lead");
   const dev = inHall("dev")?.pane ?? await split(lead, "right", team.dev);
-  if (dev) roles[dev] = "dev";
+  if (dev) saveRole(dev, "dev");
   const reviewer = inHall("reviewer")?.pane ?? (dev && (await split(dev, "down", team.reviewer)));
-  if (reviewer) roles[reviewer] = "reviewer";
+  if (reviewer) saveRole(reviewer, "reviewer");
   const investigator = team.investigator && (inHall("investigator")?.pane ?? await split(lead, "down", team.investigator));
-  if (investigator) roles[investigator] = "investigator";
-  setShared("halvard.roles", roles);
+  if (investigator) saveRole(investigator, "investigator");
   run("pane.focus", { pane: lead });
 
   const missing = [
@@ -99,4 +102,13 @@ export async function summon(root, cx) {
   if (!missing.length) return null;
   const names = missing.map(([role, harness]) => `the ${role} (${command(harness)})`).join(", ");
   return `Herdr did not open ${names}. Check that each is installed and on PATH.`;
+}
+
+// Multiple panels/clicks share one creation attempt for this repository.
+const opening = new Map();
+export function summon(root, cx) {
+  if (opening.has(root)) return opening.get(root);
+  const attempt = openHall(root, cx).finally(() => opening.delete(root));
+  opening.set(root, attempt);
+  return attempt;
 }

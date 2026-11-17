@@ -83,7 +83,7 @@ async function logDir(logs, root) {
 
 // The task folders in a log folder.
 async function subfolders(dir) {
-  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+  const entries = await fs.readdir(dir, { withFileTypes: true }).catch((error) => { if (error.code === "ENOENT") return []; throw error; });
   return entries.filter((entry) => entry.isDirectory()).map((entry) => `${dir}/${entry.name}`);
 }
 
@@ -93,7 +93,7 @@ const parsed = new Map();
 // Every event in a log folder: the repository's file and one file per task. The streak,
 // tallies and latest verdicts need the whole history, so every file is read, but only its
 // new lines are parsed.
-async function readLog(dir) {
+export async function readLog(dir) {
   const files = [`${dir}/events.jsonl`, ...(await subfolders(dir)).map((folder) => `${folder}/events.jsonl`)];
   const events = [];
   for (const file of files) {
@@ -132,6 +132,9 @@ export default class Watch extends View {
     this.status = null;
     this.statusFor = null;
     this.statusBusy = false;
+    this.statusAttempt = null;
+    this.statusWanted = null;
+    this.statusLegacy = false;
     this.statusError = null;
     this.readError = null;
     this.events = [];
@@ -254,13 +257,17 @@ export default class Watch extends View {
   // Read authoritative state through the trusted runner that logged this session. The
   // command has no model calls or writes. Older installations fall back to clearly
   // labeled historical events until restarted with a runner that supports status.
-  refreshStatus(cx) {
+  refreshStatus(cx, force = false) {
     const root = this.root;
     const branch = this.branch();
     const key = `${root}\n${branch}`;
-    if (!root || this.statusBusy) return;
+    if (!root) return;
+    if (this.statusBusy) { this.statusWanted = key; return; }
+    if (!force && this.statusAttempt?.key === key && Date.now() - this.statusAttempt.at < 5000) return;
     const session = [...this.events].reverse().find((e) => e.kind === "session" && typeof e.runner === "string" && e.runner.startsWith("/") && e.runner.endsWith("/bin/halvard.ts"));
-    if (!session) return;
+    this.statusLegacy = !session;
+    if (!session) { this.status = null; this.statusFor = key; this.statusError = null; return; }
+    this.statusAttempt = { key, at: Date.now() };
     this.statusBusy = true;
     cx.spawn(async (cx) => {
       try {
@@ -280,6 +287,9 @@ export default class Watch extends View {
         }
       } finally {
         this.statusBusy = false;
+        const wanted = this.statusWanted;
+        this.statusWanted = null;
+        if (wanted && wanted !== key) this.refreshStatus(cx);
         cx.notify();
       }
     });
@@ -305,7 +315,12 @@ export default class Watch extends View {
     const key = `${root}\n${branch}`;
     this.taskKey = key;
     cx.spawn(async (cx) => {
-      const task = await readTask(root, branch);
+      let task;
+      try { task = await readTask(root, branch); }
+      catch (error) {
+        if (this.taskKey === key) { this.readError = `Task unavailable: ${String(error)}. Check task-file access and refresh workflow.`; cx.notify(); }
+        return;
+      }
       if (this.taskKey !== key) return;
       const changed = this.taskFor !== key || JSON.stringify(task) !== JSON.stringify(this.task);
       this.task = task;
@@ -457,6 +472,8 @@ export default class Watch extends View {
     cx.notify();
     try {
       this.message = await summon(root, cx);
+    } catch (error) {
+      this.message = `Team Hall could not finish opening: ${String(error)}. Existing panes were preserved; retry Open / repair Team Hall.`;
     } finally {
       this.summoning = false;
     }
@@ -604,7 +621,7 @@ export default class Watch extends View {
           .bg(t.raised)
           .tooltip(wrapped(`${task.title}\n${task.file}\n${task.next ?? ""}`))
           .on_click((_e, cx) => { this.taskExpanded = !this.taskExpanded; cx.notify(); })
-          .child(div().max_h(this.taskExpanded ? 400 : 40).overflow_hidden().text_size(13).font_semibold().text_color(t.foreground).child(this.taskExpanded ? task.title : clip(task.title, 80)))
+          .child(div().max_h(this.taskExpanded ? 96 : 40).when(this.taskExpanded, (el) => el.overflow_y_scrollbar()).when(!this.taskExpanded, (el) => el.overflow_hidden()).text_size(13).font_semibold().text_color(t.foreground).child(this.taskExpanded ? task.title : clip(task.title, 80)))
           .child(div().truncate().text_size(11.5).text_color(t.dim).child(branch + (task.status ? `  ·  ${task.status}` : "")))
           .child(h_flex().flex_wrap().gap(6).child(gate).child(review))
           .when(Boolean(task.next), (el) =>
@@ -708,7 +725,7 @@ export default class Watch extends View {
   }
 
   workflowCard(t, s, view) {
-    const pane = attentionPane(this.events, panes(), this.root, shared("halvard.repos") ?? {}, view.actor, s.pending);
+    const pane = attentionPane(this.events, panes(), this.root, shared("halvard.repos") ?? {}, view.actor, s.pending, this.branch());
     const alert = view.blocker || s.open > 0;
     return v_flex().flex_none().gap(6).p(10).rounded(6).bg(t.raised)
       .child(div().text_size(13).font_semibold().text_color(alert ? t.blocked : t.foreground).child(view.stage))
@@ -717,6 +734,9 @@ export default class Watch extends View {
       .child(div().id("workflow-next").tooltip(wrapped(view.next)).text_size(12).text_color(t.foreground).child(`Next: ${view.next}`))
       .when(Boolean(view.command), (el) => el.child(div().id("workflow-command").tooltip(wrapped(view.command ?? "")).text_size(11).text_color(t.muted).child(view.command ?? "")))
       .child(div().text_size(10.5).text_color(t.dim).child(view.verified ? `Checked ${clock(Date.parse(view.at))} · gate ${view.gate.status} · review ${view.review.status}` : "Historical events · current-tree verification unavailable"))
+      .when(this.statusLegacy, (el) => el.child(div().text_size(11.5).text_color(t.muted).child("This session uses an older Halvard install. Update Halvard and restart the agent to enable live status.")))
+      .child(div().id('refresh-workflow').tooltip('Refresh current task and verification status now').text_size(11.5).text_color(t.accent)
+        .on_click((_e, cx) => { this.refreshTask(cx); this.refreshStatus(cx, true); cx.notify(); }).child(this.statusBusy ? 'Checking workflow…' : 'Refresh workflow'))
       .when(Boolean(pane), (el) => el.child(div().id("focus-responsible").px(8).py(5).rounded(5).bg(t.solid).text_color(t.solid_foreground).text_size(12)
         .on_click(() => run("pane.focus", { pane })).child("Focus responsible pane")));
   }
@@ -760,7 +780,7 @@ export default class Watch extends View {
     const task = settled && this.taskFor === `${this.root}\n${branch}` ? this.task : null;
     const s = this.summary(task?.file.replace(/\.md$/, "") ?? null);
     const key = `${this.root}\n${branch}`;
-    const stale = this.status?.checkedAt && Date.now() - Date.parse(this.status.checkedAt) > 30000;
+    const stale = this.statusFor === key && this.status?.checkedAt && Date.now() - Date.parse(this.status.checkedAt) > 30000;
     const status = this.statusFor === key && !stale ? this.status : null;
     const view = workflowView(this.events, branch, task, status, this.readError || (this.statusFor === key ? this.statusError : null) || (stale ? "The last status check is stale." : null), !settled);
     return v_flex()

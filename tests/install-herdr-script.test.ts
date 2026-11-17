@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -253,3 +254,34 @@ test('Herdr validation failure preserves the complete previous installation', { 
     readFileSync(join(source, 'layouts/halvard.json'), 'utf8'),
   );
 });
+
+test(
+  'Herdr installer supports a checkout and profile with spaces through repeat, conflict and removal',
+  { skip },
+  (t) => {
+    const { dir, bin } = setup(t);
+    const checkout = join(dir, 'clone with spaces');
+    const home = join(dir, 'Herdr profile with spaces');
+    mkdirSync(join(checkout, 'scripts'), { recursive: true });
+    mkdirSync(home);
+    cpSync(resolve(source, '../core'), join(checkout, 'core'), { recursive: true });
+    cpSync(source, join(checkout, 'herdr-app'), { recursive: true });
+    cpSync(script, join(checkout, 'scripts/install-herdr.sh'));
+    cpSync(resolve(script, '../install-herdr.ts'), join(checkout, 'scripts/install-herdr.ts'));
+    writeFileSync(join(checkout, 'package.json'), '{"type":"module"}');
+    const run = (...args: string[]) =>
+      spawnSync('sh', [join(checkout, 'scripts/install-herdr.sh'), ...args], {
+        cwd: checkout,
+        encoding: 'utf8',
+        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, HERDR_APP_HOME: home },
+      });
+    assert.equal(run().status, 0);
+    assert.match(run().stdout, /Copied 0 of/);
+    writeFileSync(join(home, 'themes/halvard.json'), 'personal theme');
+    assert.equal(run().status, 1);
+    const remove = run('--remove');
+    assert.equal(remove.status, 0, remove.stderr);
+    assert.equal(readFileSync(join(home, 'themes/halvard.json'), 'utf8'), 'personal theme');
+    assert.equal(existsSync(join(home, 'layouts/halvard.json')), false);
+  },
+);

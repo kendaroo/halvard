@@ -14,13 +14,15 @@ export function workflowView(events, branch, task, status, error, loading) {
   };
 }
 
-export function attentionPane(events, open, root, repos, actor, pending) {
+export function attentionPane(events, open, root, repos, actor, pending, branch) {
   const local = open.filter((p) => Object.hasOwn(repos, p.cwd ?? '') ? repos[p.cwd] === root : p.cwd === root);
-  const request = pending?.[0];
+  const request = pending?.find((request) => !branch || [...events].reverse().find((e) => e.kind === 'ask' && e.request === request.id)?.branch === branch);
   if (request?.session) {
     const session = [...events].reverse().find((e) => e.kind === 'session' && e.session === request.session);
-    const pane = session?.terminal && local.find((p) => p.terminal === session.terminal);
+    const current = session?.terminal && [...events].reverse().find((e) => e.kind === 'session' && e.terminal === session.terminal);
+    const pane = current?.session === request.session && local.find((p) => p.terminal === session.terminal);
     if (pane) return pane.pane;
+    return null;
   }
-  return local.find((p) => p.status === 'blocked')?.pane ?? local.find((p) => p.program?.name === actor || (actor === 'cursor' && p.program?.name === 'cursor-agent'))?.pane ?? null;
+  return local.find((p) => p.program?.name === actor || (actor === 'cursor' && p.program?.name === 'cursor-agent'))?.pane ?? (!actor ? local.find((p) => p.status === 'blocked')?.pane : null) ?? null;
 }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Restore feature-branch independence for local Git history, aliases, unknown Git/GitHub commands and package scripts; add optional free local commits and scoped session push consent.
+- Allow basic reader parameters, propose read-command entries from denials and add actionable next steps without new guard restrictions.
+- Coalesce Watchtower status refreshes, repair partial Team Hall role identity and route approval focus to the active branch and owning session.
+
 - Deny terminal-only command bypasses and direct authority-state/workspace forgery; require approval for additional Git/GitHub shipping and protected-ref updates.
 - Block pending-request reuse through globbed or renamed runners and authority-state writes through arbitrary literal-path writers, while preserving ordinary factory-path reads.
 - Keep startup context within native previews at long install paths and correlate completion independently of JSON field order.

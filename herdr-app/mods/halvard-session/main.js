@@ -109,7 +109,7 @@ export default class Session extends View {
       .on_click(() => run("pane.focus", { pane }))
       .when(Boolean(role), (el) => el.child(div().id(`role-${pane}`).tooltip(LORE[role] ?? role).child(this.chip(t, (role ?? "").toUpperCase(), t.accent))))
       .when(Boolean(pic), (el) => el.child(pic))
-      .child(div().flex_none().truncate().max_w(100).font_medium().text_color(t.foreground).child(name))
+      .child(div().id(`program-${pane}`).tooltip(name).flex_none().truncate().max_w(100).font_medium().text_color(t.foreground).child(name))
       .when(p.status === "blocked", (el) => el.child(this.chip(t, "Needs you", t.blocked)))
       .when(p.status === "working", (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(p.status === "done", (el) => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
