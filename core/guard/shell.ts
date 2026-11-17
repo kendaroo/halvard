@@ -3,7 +3,7 @@ import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { projectHoldsData, protectedRoots, workspaceRoot } from '../config/paths.ts';
-import { inside, outsideProject, physicalPath } from '../project.ts';
+import { git as readGit, inside, outsideProject, physicalPath } from '../project.ts';
 
 export type ShellKind = 'read' | 'outside' | 'branch' | 'opaque' | 'mutation';
 
@@ -22,18 +22,20 @@ function parse(text: string, comments = true) {
   let glob = false;
   let comment = false;
   // Output redirections to a literal path, by the segment that writes them.
-  const redirects: { segment: number; path: string }[] = [];
+  const redirects: { segment: number; path: string; numbered?: boolean }[] = [];
   // Segments whose standard output a discard redirection throws away.
   const silenced = new Set<number>();
   let redirecting = false;
+  let numberedRedirect = false;
   let quoted = false;
   let orphan = false;
   const pushWord = () => {
     if (started && redirecting) {
       // A ~ in a word with quotes may be literal; reading it so keeps the write in view.
       const path = quoted && word.startsWith('~') ? `./${word}` : word;
-      redirects.push({ segment: segments.length, path });
+      redirects.push({ segment: segments.length, path, numbered: numberedRedirect });
       redirecting = false;
+      numberedRedirect = false;
     } else if (started) {
       // A quoted ~ in a cd operand is a literal name, not the home directory.
       const literal = quoted && words.length === 1 && words[0] === 'cd' && word.startsWith('~');
@@ -100,10 +102,13 @@ function parse(text: string, comments = true) {
       continue;
     }
     // Plain > and >> take the next word as their target; other forms stay opaque.
-    if (ch === '>' && !started && !redirecting) {
+    if (ch === '>' && !redirecting) {
+      const numbered = started && !quoted && /^\d+$/.test(word);
+      pushWord();
       if (text[i + 1] === '>') i++;
       if (/[>|&]/.test(text[i + 1] ?? '')) return null;
       redirecting = true;
+      numberedRedirect = numbered;
       continue;
     }
     if (/[*?[\]]/.test(ch)) {
@@ -145,7 +150,18 @@ export function chain(text: string) {
 
 export const commands = (text: string) => chain(text)?.segments ?? null;
 
-const SHIPPING_GIT = new Set(['commit', 'merge', 'push']);
+const SHIPPING_GIT = new Set([
+  'commit',
+  'merge',
+  'push',
+  'cherry-pick',
+  'revert',
+  'am',
+  'pull',
+  'rebase',
+  'commit-tree',
+  'send-email',
+]);
 const SHIPPING_WORDS = new Set(['publish', 'push', 'deploy', 'release', 'upload']);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'eval']);
 // Git global options whose value is a separate word.
@@ -159,13 +175,72 @@ const GIT_VALUE_OPTIONS = new Set([
 ]);
 
 function gitVerb(segment: string[]) {
-  let i = segment.findIndex((word) => word === 'git' || word.endsWith('/git'));
+  let i = segment.findIndex((word) => base(word).toLowerCase() === 'git');
   if (i < 0) return undefined;
   for (i++; segment[i]?.startsWith('-'); i++) {
     if (GIT_VALUE_OPTIONS.has(segment[i]!)) i++;
   }
   return segment[i];
 }
+
+function gitCommand(segment: string[]) {
+  const command = runs(segment);
+  if (base(command[0] ?? '').toLowerCase() !== 'git') return null;
+  let i = 1;
+  for (; command[i]?.startsWith('-'); i++) {
+    if (GIT_VALUE_OPTIONS.has(command[i]!)) i++;
+  }
+  return { verb: command[i], args: command.slice(i + 1), options: command.slice(1, i) };
+}
+
+// Unknown verbs may be aliases or external git-* executables. Asking avoids
+// loading the user's alias configuration or executing it to classify a command.
+const LOCAL_GIT = new Set([
+  'add',
+  'restore',
+  'reset',
+  'rm',
+  'mv',
+  'checkout',
+  'switch',
+  'branch',
+  'config',
+  'clean',
+  'fetch',
+  'stash',
+  'tag',
+  'remote',
+  'worktree',
+  'init',
+  'clone',
+  'apply',
+  'symbolic-ref',
+  'update-ref',
+  'reflog',
+  'repack',
+  'gc',
+  'prune',
+  'fsck',
+  'cat-file',
+  'hash-object',
+  'write-tree',
+  'read-tree',
+  'update-index',
+  'check-attr',
+  'check-ref-format',
+  'archive',
+  'bisect',
+  'bundle',
+  'submodule',
+  'sparse-checkout',
+  'maintenance',
+  'count-objects',
+  'diff-index',
+  'diff-files',
+  'diff-tree',
+  'for-each-ref',
+  'help',
+]);
 
 export type ShippingKind = 'shipping' | 'uncertain';
 export interface Shipping {
@@ -437,6 +512,234 @@ function runs(segment: string[]) {
   return segment.slice(i);
 }
 
+// One detector for both shell launches and terminal input. Quoted operands and
+// subdirectories never change who owns these operations. This is text policy,
+// not authentication against arbitrary code running as the same OS user.
+export function terminalOnlyCommand(text: string, depth = 0): string | null {
+  if (depth > 8) return 'terminal-only operation';
+  const parsed = parse(text);
+  if (!parsed) {
+    return /\bhalvard(?:\.ts)?\b/i.test(text)
+      ? (text.match(/\b(approve|factory|migrate)\b/)?.[1] ?? null)
+      : null;
+  }
+  for (const segment of parsed.segments) {
+    if (isRead(segment)) continue;
+    const command = runs(segment);
+    for (let i = 0; i < command.length; i++) {
+      if (
+        /^halvard(?:\.ts)?$/i.test(base(command[i]!)) &&
+        ['approve', 'factory', 'migrate'].includes(command[i + 1] ?? '')
+      )
+        return command[i + 1]!;
+    }
+    if (SHELLS.has(base(command[0] ?? ''))) {
+      for (const word of command.slice(1).filter((word) => /\s/.test(word))) {
+        const nested = terminalOnlyCommand(word, depth + 1);
+        if (nested) return nested;
+      }
+    }
+    if (command.some((word) => /\bapproveFromTerminal\s*\(/.test(word))) return 'approve';
+  }
+  return null;
+}
+
+export interface ShellWrite {
+  path: string;
+  directory: boolean;
+}
+
+// Literal destinations of ordinary writers, redirects and visible paths in
+// interpreter code. Never execute a command to discover what it might write.
+export function shellWriteTargets(
+  text: string,
+  root: string,
+  cwd: string,
+  depth = 0,
+): ShellWrite[] {
+  if (depth > 8) return [];
+  const split = text.includes('<<') ? heredocs(text) : { command: text, bodies: [] };
+  const parsed = parse(split?.command ?? text);
+  if (!parsed) return [];
+  const dirs = directories(parsed.segments, parsed.operators, root, cwd);
+  const targets: ShellWrite[] = [];
+  const possibleDirs = new Set([cwd]);
+  const add = (path: string, dir: string | null | undefined, directory = false) => {
+    const expanded = expandHome(path);
+    if (!isAbsolute(expanded) && !dir) {
+      // A semicolon does not prove cd succeeded. Check possible destinations
+      // rather than treating an unresolved relative write as harmless.
+      for (const possible of possibleDirs)
+        targets.push({ path: physicalPath(resolve(possible, expanded)), directory });
+      return;
+    }
+    targets.push({ path: physicalPath(resolve(dir ?? '/', expanded)), directory });
+  };
+  for (const [index, segment] of parsed.segments.entries()) {
+    for (const redirect of parsed.redirects.filter((redirect) => redirect.segment === index))
+      add(redirect.path, dirs[index]);
+    if (isCd(segment)) {
+      const operand = expandHome(segment[1] ?? '~');
+      for (const previous of [...possibleDirs]) {
+        const path = physicalPath(resolve(previous, operand));
+        if (possibleDirs.size < 32 && existsSync(path) && statSync(path).isDirectory())
+          possibleDirs.add(path);
+      }
+    }
+    const command = runs(segment),
+      name = base(command[0] ?? ''),
+      dir = dirs[index];
+    const operands = command.slice(1).filter((word) => !word.startsWith('-'));
+    if (
+      ['tee', 'rm', 'unlink', 'touch', 'truncate', 'rmdir', 'mkdir', 'chmod', 'chown'].includes(
+        name,
+      )
+    ) {
+      for (const operand of operands) add(operand, dir, name === 'mkdir');
+    } else if (['cp', 'mv', 'ln', 'install'].includes(name)) {
+      const flag = command.findIndex((word) => ['-t', '--target-directory'].includes(word));
+      const folder =
+        flag >= 0
+          ? command[flag + 1]
+          : command.find((word) => word.startsWith('--target-directory='))?.slice(19);
+      if (folder) {
+        for (const source of operands.filter((operand) => operand !== folder))
+          add(`${folder}/${base(source)}`, dir);
+      } else if (operands.length) {
+        const destination = operands.at(-1)!;
+        const path = resolve(dir ?? cwd, expandHome(destination));
+        if (existsSync(path) && statSync(path).isDirectory()) {
+          for (const source of operands.slice(0, -1)) add(resolve(path, base(source)), dir);
+        } else add(destination, dir);
+      }
+      if (name === 'mv')
+        for (const source of folder
+          ? operands.filter((operand) => operand !== folder)
+          : operands.slice(0, -1))
+          add(source, dir);
+    } else if (name === 'sed' && command.some((word) => /^-i|^--in-place/.test(word))) {
+      for (const operand of operands.slice(1)) add(operand, dir);
+    }
+    if (SHELLS.has(name)) {
+      for (const word of command.slice(1).filter((word) => /\s/.test(word)))
+        targets.push(...shellWriteTargets(word, root, dir ?? cwd, depth + 1));
+    } else if (INTERPRETERS.has(name.replace(/[\d.]+$/, ''))) {
+      for (const [i, word] of command.entries()) {
+        const code =
+          word.match(/^--(?:eval|print)=([\s\S]*)$/)?.[1] ??
+          (/^-[A-Za-z]*[ceEp]$|^--(?:eval|print)$/.test(word) ? command[i + 1] : undefined);
+        if (code)
+          for (const match of code.matchAll(/(['"])((?:\/|~\/)[^'"\n]+)\1/g)) add(match[2]!, dir);
+      }
+    }
+  }
+  for (const body of split?.bodies ?? []) {
+    const name = base(runs(body.receiver)[0] ?? '');
+    if (SHELLS.has(name)) targets.push(...shellWriteTargets(body.body, root, cwd, depth + 1));
+    else if (INTERPRETERS.has(name.replace(/[\d.]+$/, ''))) {
+      for (const match of body.body.matchAll(/(['"])((?:\/|~\/)[^'"\n]+)\1/g)) add(match[2]!, cwd);
+    }
+  }
+  return targets;
+}
+
+// Protect destinations, not only the checked-out branch. Local development
+// branches remain available; changing protected refs requires approval.
+export function protectedRefChange(
+  text: string,
+  protectedBranches: string[],
+  cwd?: string,
+  depth = 0,
+): boolean {
+  if (depth > 8) return false;
+  const parsed = parse(text);
+  if (!parsed) return false;
+  const protectedRef = (value: string) =>
+    protectedBranches.includes(value.replace(/^refs\/heads\//, ''));
+  const dirs = cwd ? directories(parsed.segments, parsed.operators, undefined, cwd) : [];
+  for (const [index, segment] of parsed.segments.entries()) {
+    const command = runs(segment),
+      git = gitCommand(segment);
+    if (
+      SHELLS.has(base(command[0] ?? '')) &&
+      command
+        .slice(1)
+        .some(
+          (word) =>
+            /\s/.test(word) &&
+            protectedRefChange(word, protectedBranches, dirs[index] ?? cwd, depth + 1),
+        )
+    )
+      return true;
+    if (!git) continue;
+    const args = git.args.filter((arg) => !arg.startsWith('-'));
+    if (git.verb === 'branch' && !branchListing(git.args) && args.some(protectedRef)) return true;
+    if (
+      ['checkout', 'switch'].includes(git.verb ?? '') &&
+      git.args.some((arg) => ['-B', '-C', '--force-create', '--orphan'].includes(arg)) &&
+      args.some(protectedRef)
+    )
+      return true;
+    if (git.verb === 'update-ref' && git.args.includes('--stdin')) return true;
+    if (
+      ['update-ref', 'symbolic-ref'].includes(git.verb ?? '') &&
+      args[0] &&
+      protectedRef(args[0]) &&
+      (args.length > 1 || git.args.includes('-d') || git.args.includes('--delete'))
+    )
+      return true;
+    if (git.verb === 'fetch') {
+      if (git.args.includes('--stdin') || git.options.includes('--config-env')) return true;
+      const refspecs = [
+        ...git.args.filter((word) => word.includes(':')),
+        ...git.options.filter((word) => word.includes(':')),
+      ];
+      if (cwd) {
+        let directory = dirs[index] ?? cwd;
+        for (let i = 0; i < git.options.length; i++) {
+          if (git.options[i] === '-C' && git.options[i + 1])
+            directory = resolve(directory, git.options[++i]!);
+          else if (/^--(?:git-dir|work-tree|namespace)(?:=|$)/.test(git.options[i]!)) return true;
+        }
+        try {
+          refspecs.push(
+            ...readGit(directory, [
+              '-c',
+              'core.fsmonitor=false',
+              'config',
+              '--null',
+              '--get-regexp',
+              /^remote\..*\.fetch$/.source,
+            ])
+              .split('\0')
+              .filter(Boolean)
+              .map((entry) => entry.slice(entry.indexOf('\n') + 1)),
+          );
+        } catch (error) {
+          // Exit 1 means no mapping. Failure to inspect an existing mapping cannot
+          // establish that fetch leaves protected refs alone.
+          if ((error as { status?: number }).status !== 1) return true;
+        }
+      }
+      for (const arg of refspecs) {
+        const dest = arg.includes(':') ? arg.slice(arg.lastIndexOf(':') + 1) : '';
+        if (
+          dest &&
+          (protectedRef(dest) ||
+            (dest.includes('*') &&
+              protectedBranches.some((branch) =>
+                new RegExp(
+                  '^' + dest.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$',
+                ).test(`refs/heads/${branch}`),
+              )))
+        )
+          return true;
+      }
+    }
+  }
+  return false;
+}
+
 function segmentShipping(
   segment: string[],
   readCommands: ReadCommand[],
@@ -447,6 +750,76 @@ function segmentShipping(
   if (isRead(segment, readCommands, root)) return null;
   const command = runs(segment);
   const name = base(command[0] ?? '');
+  const git = gitCommand(segment);
+  if (
+    git &&
+    (git.options.some((word) => /^-c?alias\.|^alias\./.test(word)) ||
+      (git.verb &&
+        !GIT_READS.has(git.verb) &&
+        !LOCAL_GIT.has(git.verb) &&
+        !SHIPPING_GIT.has(git.verb)))
+  ) {
+    return {
+      kind: 'uncertain',
+      why: 'It uses a Git alias or an unknown Git subcommand that may commit or ship.',
+    };
+  }
+  if (name.toLowerCase() === 'gh') {
+    const index = command.indexOf('pr');
+    if (
+      (index > 0 && ['merge', 'create'].includes(command[index + 1] ?? '')) ||
+      (command.includes('api') &&
+        command.some((word) =>
+          /(?:^|\/)pulls\/[^/]+\/merge(?:$|\?)|\bmergePullRequest\b/.test(word),
+        ))
+    )
+      return { kind: 'shipping' };
+    const verb = command[1];
+    if (
+      verb &&
+      !verb.startsWith('-') &&
+      !new Set([
+        'pr',
+        'api',
+        'issue',
+        'repo',
+        'auth',
+        'run',
+        'workflow',
+        'release',
+        'gist',
+        'browse',
+        'completion',
+        'config',
+        'extension',
+        'alias',
+        'codespace',
+        'label',
+        'cache',
+        'search',
+        'status',
+        'ruleset',
+        'variable',
+        'secret',
+        'attestation',
+        'project',
+        'ssh-key',
+        'gpg-key',
+        'help',
+      ]).has(verb)
+    ) {
+      return {
+        kind: 'uncertain',
+        why: 'It uses an unknown GitHub CLI command that may be an alias or extension.',
+      };
+    }
+  }
+  if (git?.verb === 'submodule' && git.args.includes('foreach')) {
+    for (const word of git.args.filter((word) => /\s/.test(word))) {
+      const nested = shippingKind(word, readCommands, root);
+      if (nested) return nested;
+    }
+  }
   if (SHELLS.has(name) || command.some((word) => SHELLS.has(base(word)))) {
     for (const word of command) {
       if (/\s/.test(word)) {
@@ -1113,7 +1486,7 @@ function classify(
     segments: string[][];
     operators: string[];
     glob: boolean;
-    redirects: { segment: number; path: string }[];
+    redirects: { segment: number; path: string; numbered?: boolean }[];
   },
   readCommands: ReadCommand[],
   root?: string,
@@ -1183,6 +1556,9 @@ function classify(
   if (redirects.some((r) => writesHalvardData(r.path, root, dirs[r.segment] ?? cwd))) {
     return 'opaque';
   }
+  // Keep explicit descriptor writes conservative in read-only sessions, while
+  // retaining their destinations for authority checks on development branches.
+  if (redirects.some((redirect) => redirect.numbered)) return 'mutation';
   // Writing outside the project is governed by the harness, as for file tools.
   return kind === 'read' && root && redirects.every((r) => writesOutside(r.path, root))
     ? 'outside'

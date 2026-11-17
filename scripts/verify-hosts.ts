@@ -19,11 +19,17 @@ if (flag && (flag !== '--pi-loader' || !loaderPath || extra.length)) {
 }
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-native-hosts-')));
-const previous = { pi: process.env.PI_CODING_AGENT_DIR, workflow: process.env.HALVARD_HOME };
+const data = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-native-data-')));
+const previous = {
+  pi: process.env.PI_CODING_AGENT_DIR,
+  workflow: process.env.HALVARD_HOME,
+  data: process.env.HALVARD_DATA,
+};
 
 try {
   process.env.PI_CODING_AGENT_DIR = join(root, 'pi');
   process.env.HALVARD_HOME = join(root, 'workflow');
+  process.env.HALVARD_DATA = data;
   execFileSync('git', ['init', '-q', '--initial-branch=main'], { cwd: root });
   writeFileSync(
     join(root, '.halvard.json'),
@@ -75,26 +81,33 @@ try {
     }
     execFileSync('git', ['checkout', '-q', '-b', 'feature/host-check'], { cwd: root });
     const choices: string[][] = [];
+    let approve = false;
     const ui = {
       ...ctx,
       hasUI: true,
       ui: {
         select: async (_title: string, options: string[]) => {
           choices.push(options);
-          return options[1];
+          return options[approve ? 0 : 1];
         },
       },
     };
     for (const handler of extension.handlers.get('tool_call') ?? []) {
       const pack = { toolName: 'bash', input: { command: 'npm pack --dry-run' } };
       assert.equal(await handler(pack, ui), undefined);
-      assert.equal(await handler(pack, ui), undefined);
+      assert.equal(choices.length, 0, 'a non-shipping package inspection needs no approval');
+      const shipping = { toolName: 'bash', input: { command: 'git commit -m native-probe' } };
+      assert.equal(((await handler(shipping, ui)) as { block: boolean }).block, true);
+      approve = true;
+      assert.equal(await handler(shipping, ui), undefined);
+      // Every invocation needs its own answer, even on an unchanged tree.
+      assert.equal(await handler(shipping, ui), undefined);
+      assert.equal(choices.length, 3);
+      assert.equal(choices[0]![0], 'Yes, once');
     }
-    assert.equal(choices.length, 1);
-    assert.match(choices[0]![1]!, /for this session/);
     execFileSync('git', ['symbolic-ref', 'HEAD', 'refs/heads/main'], { cwd: root });
     console.log(
-      'Pi native loader: peer imports, duplicate suppression, startup context, read allowance, write denial and session approval passed.',
+      'Pi native loader: peer imports, duplicate suppression, startup context, read allowance, write denial and one-use approval passed.',
     );
   } else {
     console.log('Pi loader check skipped; supply --pi-loader for your installed Pi.');
@@ -151,5 +164,8 @@ try {
   } else {
     process.env.HALVARD_HOME = previous.workflow;
   }
+  if (previous.data === undefined) delete process.env.HALVARD_DATA;
+  else process.env.HALVARD_DATA = previous.data;
   rmSync(root, { recursive: true, force: true });
+  rmSync(data, { recursive: true, force: true });
 }

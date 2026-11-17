@@ -23,6 +23,7 @@ import {
   protectedRoots,
   retroLogRoot,
   rootIsCurrent,
+  stateRoot,
   workspaceRoot,
 } from '../core/config/paths.ts';
 import { migrate, migrationPlan } from '../core/setup/migrate.ts';
@@ -97,6 +98,7 @@ test('environment variables still move each part', (t) => {
   assert.equal(personalRoot(home), join(home, 'settings'));
   assert.equal(factoryHome(home), join(home, 'jobs'));
   assert.deepEqual(protectedRoots(home), [
+    stateRoot(),
     join(home, 'data'),
     join(home, 'settings'),
     join(home, 'jobs'),
@@ -251,10 +253,22 @@ test('agents may not write Halvard data outside the workspace', async (t) => {
   assert.equal((await call('claude', 'Read', { file_path: targets[0] })).decision, undefined);
 });
 
-test('a shell redirect into Halvard data stops for approval', (t) => {
+test('a shell redirect into Halvard data is opaque and runtime denies it', async (t) => {
   const root = repository(t);
   const target = join(process.env.HALVARD_HOME!, 'personal.json');
   assert.equal(shellKind(`echo x > ${target}`, [], root, root), 'opaque');
+  assert.equal(
+    (
+      await handle('claude', {
+        cwd: root,
+        session_id: 'private-redirect',
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Bash',
+        tool_input: { command: `echo x > ${target}` },
+      })
+    ).decision,
+    'deny',
+  );
   assert.equal(
     shellKind(`echo x > ${join(process.env.HALVARD_WORKSPACE!, 'claude-a.md')}`, [], root, root),
     'mutation',
@@ -356,13 +370,25 @@ test('a factory worktree under the factory folder stays writable as project file
   assert.equal(shellKind(`echo x > ${join(root, 'a.ts')}`, [], root, root), 'mutation');
 });
 
-test('a relative shell redirect into Halvard data stops for approval', (t) => {
+test('a relative shell redirect into Halvard data is opaque and runtime denies it', async (t) => {
   const root = repository(t);
   const settings = process.env.HALVARD_HOME!;
   const relative = join('..', settings.split('/').pop()!, 'personal.json');
   // The repository and the settings folder both sit in the temp directory.
   assert.equal(dirname(root), dirname(settings));
   assert.equal(shellKind(`echo x > ${relative}`, [], root, root), 'opaque');
+  assert.equal(
+    (
+      await handle('claude', {
+        cwd: root,
+        session_id: 'relative-redirect',
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Bash',
+        tool_input: { command: `echo x > ${relative}` },
+      })
+    ).decision,
+    'deny',
+  );
 });
 
 test('a retro log clash stops migrate before anything moves', (t) => {

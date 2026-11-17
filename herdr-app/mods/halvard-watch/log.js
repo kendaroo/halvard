@@ -1,3 +1,4 @@
+import { pendingRequests } from './requests.js';
 // Halvard's run log, read for the watchtower. Halvard writes one JSON line per event to
 // <data>/logs/<repo>/events.jsonl and <data>/logs/<repo>/<task>/events.jsonl; each has
 // `at` (ISO time), `kind`, `harness`, `branch`, `task` and the kind's own fields.
@@ -79,8 +80,8 @@ export function summarize(events, now, task) {
   const day = new Date(now).toDateString();
   const today = events.filter((e) => new Date(e.time).toDateString() === day);
   const recent = events.filter((e) => e.time >= now - RECENT);
-  const answered = new Set(events.filter((e) => e.kind === "outcome").map((e) => e.request));
-  const open = recent.filter((e) => e.kind === "ask" && !answered.has(e.request)).length;
+  const pending = pendingRequests(events, now);
+  const open = pending.length;
   const unsettled = alarms(events, now);
   const alarm = unsettled.at(-1) ?? null;
   const mood = alarm ? "alarmed" : open > 0 ? "watchful" : "calm";
@@ -111,7 +112,7 @@ export function summarize(events, now, task) {
     .map(([name, count]) => ({ name, count }))
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 
-  return { mood, alarm, alarms: unsettled.length, open, streak, score, branches, task, skills, feed: events.slice(-FEED).map(narrate) };
+  return { pending, mood, alarm, alarms: unsettled.length, open, streak, score, branches, task, skills, feed: events.slice(-FEED).map(narrate) };
 }
 
 // The latest gate and review per branch, for the pane headers. Branch names are keys, so the

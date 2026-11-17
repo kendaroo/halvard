@@ -1,14 +1,38 @@
 import type { PackageMetadata } from '../install/types.ts';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { AUTHOR_ERROR, authors, eligibleReviewers } from '../config/reviewers.ts';
-import { dataRoot, legacyData, personalRoot, rootIsCurrent } from '../config/paths.ts';
-import { currentBranch, loadProject } from '../project.ts';
+import {
+  dataRoot,
+  legacyData,
+  personalRoot,
+  rootIsCurrent,
+  workspaceRoot,
+} from '../config/paths.ts';
+import { currentBranch, git, loadProject } from '../project.ts';
 import { packageStatus } from '../install/package.ts';
 import { pluginRoot } from '../shared/plugin.ts';
 import { stacksDirectory } from './bootstrap.ts';
-import { drivers } from '../harnesses/index.ts';
+import { driver, drivers } from '../harnesses/index.ts';
+import { reviewerSettings } from '../config/reviewers.ts';
+import { quote } from '../shared/plugin.ts';
+
+function executable(name: string) {
+  const candidates = name.includes('/')
+    ? [resolve(name)]
+    : (process.env.PATH ?? '')
+        .split(':')
+        .filter(Boolean)
+        .map((dir) => resolve(dir, name));
+  return candidates.some((path) => {
+    try {
+      return statSync(path).isFile() && (accessSync(path, constants.X_OK), true);
+    } catch {
+      return false;
+    }
+  });
+}
 
 export function doctor(cwd: string, author?: string) {
   if (author !== undefined && !authors.includes(author)) {
@@ -122,7 +146,53 @@ export function doctor(cwd: string, author?: string) {
     requireReview: config.workflow.requireReview,
     reviewers,
     installations,
+    readiness: {
+      gate: config.gate ? 'configured' : 'missing',
+      gateInputs: config.gateInputs,
+      tree: git(root, ['status', '--porcelain']).trim()
+        ? 'changes present; preserve them before task-start'
+        : 'clean',
+      team: config.team
+        ? 'configured; verify role panes and workspace permissions'
+        : 'not configured; Solo is available',
+      reviewers: (author ? [author] : authors).map((name) => ({
+        author: name,
+        providers: eligibleReviewers(config.workflow, name).map((provider) => {
+          const settings = reviewerSettings(config.workflow, name, provider)!;
+          const binary =
+            driver(provider)?.review?.command({ settings, input: '', output: '' })[0] ?? provider;
+          return { provider, binary, onPath: executable(binary), authentication: 'unverified' };
+        }),
+      })),
+      workspace: workspaceRoot(),
+      sandboxPermissions:
+        'Verify this workspace path in each harness; host access does not prove sandbox access.',
+      hookTrust:
+        'Verify in the native client after restarting; Halvard never grants trust automatically.',
+      next: `node ${quote(resolve(pluginRoot, 'bin/halvard.ts'))} status`,
+    },
     issues,
     note: 'Configuration checks do not prove native hooks are loaded or trusted, or that reviewer providers are available.',
   };
+}
+
+export function formatDoctor(result: ReturnType<typeof doctor>) {
+  const r = result.readiness;
+  return (
+    [
+      'Halvard readiness',
+      `${result.root} · ${result.branch ?? 'detached'}`,
+      `Gate: ${r.gate} · Working tree: ${r.tree}`,
+      ...r.reviewers.map(
+        (entry) =>
+          `${entry.author} reviewers: ${entry.providers.map((p) => `${p.provider} (${p.onPath ? 'CLI found' : 'CLI missing'}, authentication unverified)`).join(', ') || 'none configured'}`,
+      ),
+      `Team: ${r.team}`,
+      `Task workspace: ${r.workspace}`,
+      r.sandboxPermissions,
+      r.hookTrust,
+      ...result.issues.map((issue) => `Needs attention: ${issue}`),
+      `Next: ${r.next}`,
+    ].join('\n') + '\n'
+  );
 }

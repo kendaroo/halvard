@@ -23,6 +23,7 @@ import { startTask } from '../core/workflow/tasks.ts';
 import { runGate } from '../core/workflow/gate.ts';
 import { retroEvents } from '../core/workflow/retro.ts';
 import { sessionKey } from '../core/state.ts';
+import { pendingRequests } from '../core/shared/requests.js';
 
 function fixture(t: TestContext, gate = 'process.exit(0)', workflow = {}, extra = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-events-')));
@@ -53,6 +54,27 @@ const write = (root: string, harness: string, session: string, file = 'a.txt') =
     tool_name: harness === 'pi' ? 'write' : 'Write',
     tool_input: harness === 'pi' ? { path: file, content: 'x' } : { file_path: file, content: 'x' },
   });
+
+test('repeated native approval delivery remains one pending request with its original expiry', async (t) => {
+  const root = fixture(t);
+  execFileSync('git', ['switch', '-qc', 'feature/asks'], { cwd: root });
+  const first = await write(root, 'claude', 'asks', '.halvard.json');
+  const again = await write(root, 'claude', 'asks', '.halvard.json');
+  assert.equal(first.decision, 'ask');
+  assert.equal(again.request, first.request);
+  const events = readEvents(eventFile(repoLogDirectory(root), null));
+  assert.equal(events.filter((event) => event.kind === 'ask').length, 2);
+  const pending = pendingRequests(events, Date.now());
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0]!.expiresAt - pending[0]!.at, 600000);
+  assert.equal(pendingRequests(events, pending[0]!.expiresAt).length, 0);
+  const replaced = await write(root, 'claude', 'asks', '.claude/settings.json');
+  assert.notEqual(replaced.request, first.request);
+  assert.equal(
+    pendingRequests(readEvents(eventFile(repoLogDirectory(root), null)), Date.now()).length,
+    1,
+  );
+});
 
 test('a denial on a branch without a task goes to the repository log, by session key', async (t) => {
   const root = fixture(t);
@@ -303,11 +325,11 @@ test('a task run logs its start, mode, gate and denials in the task log', async 
   const events = readEvents(eventFile(repoLogDirectory(root), 'team-run'));
   assert.deepEqual(
     events.map((event) => event.kind),
-    ['task-start', 'gate', 'ask'],
+    ['task-start', 'gate-start', 'gate', 'ask'],
   );
   assert.ok(events.every((event) => event.mode === 'team' && event.task === 'team-run'));
-  assert.equal(events[1]!.passed, true);
-  assert.equal(events[1]!.session, key);
+  assert.equal(events[2]!.passed, true);
+  assert.equal(events[2]!.session, key);
 
   const retro = await retroEvents(root, 'team-run');
   assert.equal(retro.source, 'log');
@@ -434,6 +456,20 @@ test('marking one of two tasks on a branch done logs it in that task', async (t)
     },
   });
   assert.equal(result.decision, undefined, result.reason);
+  writeFileSync(
+    join(root, 'docs/tasks/first.md'),
+    before.replace('**Status:** open.', '**Status:** done.'),
+  );
+  await handle('claude', {
+    cwd: root,
+    session_id: 'd1',
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Write',
+    tool_input: {
+      file_path: 'docs/tasks/first.md',
+      content: before.replace('**Status:** open.', '**Status:** done.'),
+    },
+  });
   const done = readEvents(eventFile(repoLogDirectory(root), 'first')).filter(
     (event) => event.kind === 'task-done',
   );

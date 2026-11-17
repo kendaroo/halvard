@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { dataRoot, makeDataDir } from './config/paths.ts';
+import { pendingRequests } from './shared/requests.js';
 import { eventFile, existingLogDirectory, readEvents, taskLogs } from './events.ts';
 
 // Numbers from the run log, worked out on demand. Rates are percentages with one decimal,
@@ -202,7 +203,14 @@ export function runMetrics(
           reReviewRate: rate(reReviewed, reviewed),
         }
       : null,
-    guard: work ? { denials: denials.sort(byCount), asks: asks.sort(byCount), hookErrors } : null,
+    guard: work
+      ? {
+          pending: pendingRequests(all, now.getTime()),
+          denials: denials.sort(byCount),
+          asks: asks.sort(byCount),
+          hookErrors,
+        }
+      : null,
     // The CLI adds the factory's numbers; core/factory sits above this layer.
     factory: null as unknown,
   };

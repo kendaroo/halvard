@@ -214,6 +214,8 @@ Allow the model API hosts of your harnesses and your package registry. Pass `HTT
 | `humanEditRate` | Merged factory pull requests a person edited, in percent: a commit on the pull request that the factory did not make, or a commit to the same files on the base within 14 days of the merge, other than a factory merge |
 | `humanEditRateByClass` | The same per [change class](#auto-merge), with merged, edited and reverted counts |
 
+The board separates Ready locally from Pull requests and labels merged outcomes. Cards, job pages, issue comments and `factory status <job>` share stage-aware recovery guidance. Reported spend excludes non-Claude author costs and every reviewer; a displayed zero is not a claim that the run is free.
+
 The pull request numbers come from what `factory serve` or `factory automerge` last fetched, so `metrics` and the board never call GitHub.
 
 ## Holdout checks
@@ -264,6 +266,8 @@ A pull request merges without a person only when all of these hold:
 - No person objected: no requested changes, no review other than an approval, and no `factory:stop` label on the pull request or its issue.
 - It is not a retro job. Guidance changes always reach a person.
 - The class has at least `minPrs` factory pull requests that a person merged at least 14 days earlier, at least `minCleanRate` percent of those with no human edits, and no revert in the last `windowDays` days. A revert is a commit on the base whose message says `This reverts commit <merge commit>`. Pull requests that auto-merge merged itself do not count, so the rule never vouches for itself.
+
+Finalized PR facts still check for new reverts on the base: a recent revert of a much older merge blocks its class too.
 
 `factory automerge` is the dry run. It fetches every factory pull request and prints which merged ones would have qualified at the moment they merged, which open ones qualify now, and the human-edit rate per class. It merges nothing.
 
@@ -320,3 +324,9 @@ Before you use Grok as the author, run the headless probes from the factory rese
 ## Parked jobs
 
 `factory plan`, `build` and `run` exit with status 3 when the job parks, so a script can tell it from a shipped one. A job parks when the agent reports `STATUS: BLOCKED`, a run times out or spends the budget, the gate still fails with no fix pass left, the review blocks round 2, the reviewer stops answering, the branch conflicts with the base, the runner finds tampering, a blocking holdout check fails, a retro job changes files outside its paths, you stop the runner with Ctrl-C, or setup or `gh` fails. The runner records the reason in `job.json`, comments on the issue and adds the `factory:parked` label. The worktree stays for you to inspect. `factory build <job> --retry`, `factory rework <job> --note <file>` or the `factory:retry` label removes that worktree and the job's own branch and builds again from the same brief and approved plan. It also restarts a job left mid-build by a runner that died. A retry always starts from a fresh tree, never the parked one: a tree an agent left behind could carry a change past the checks that a fresh build would catch. With a `retryPolicy`, `factory serve` makes the retry itself for a covered reason, up to its count, and records an `auto-retry` event. The issue comment for a parked job names the next step for its reason. A job that parked before its plan was approved, or whose plan run died, gets `factory replan <job>`. After a job parks for tampering, or while a job file does not read, no factory command starts work until you have checked your Git configuration, personal settings and the job file: then run `factory build <job> --retry --checked`, or delete the job's folder. `factory status` never fails on a parked job.
+
+## Recovery contract
+
+`factory status <job>` adds a `recovery` object with the next explanation, eligible command and what remains preserved. The same guidance appears on the board, job page and parked issue comment. A large job without plan approval gets `replan`, never a build/rework command that would reject it. If an approved `plan.md` changed, restore the exact approved text or create a new planned job and approve it; replan never silently replaces approved authority. A tampered job still requires human inspection and `--checked`.
+
+Factory and workflow locks share serialized stale-owner recovery. Release is bound to the owner's retained inode, so an obsolete release cannot remove another owner's lock. A crashed process may leave a private `.owner` file; never remove an active lock or reclaim guard to force work through.

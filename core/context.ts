@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { authors, eligibleReviewers } from './config/reviewers.ts';
 import { legacyData, workspaceRoot } from './config/paths.ts';
 import { CONFIG, projectPath } from './project.ts';
+import { pluginRoot, quote } from './shared/plugin.ts';
 
 export function skills(project: Project) {
   const found: Skill[] = [];
@@ -79,6 +80,7 @@ export function startupContext(
     'Start work on a feature or fix branch. Do not commit, merge, push or publish without explicit approval.',
     'Use literal paths rather than shell variables in read commands; variables make a command unclassifiable.',
     `Project configuration: ${existsSync(resolve(project.root, CONFIG)) ? CONFIG : `defaults (no ${CONFIG})`}. Session key: ${key}.`,
+    `Workflow: node ${quote(resolve(pluginRoot, 'bin/halvard.ts'))} status. For readiness, use the same runner with doctor --author ${author} --human. Check native hook trust and authentication separately.`,
     project.config.gate
       ? `Run the full configured gate with: ${gateCommand}`
       : 'No gate configured. Task completion markers are blocked until a gate is configured.',

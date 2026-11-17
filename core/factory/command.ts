@@ -5,7 +5,7 @@ import { options } from '../cli.ts';
 import { metrics, writeBoard } from './board.ts';
 import { activeRun, lockHolder, jobFile, listJobs, loadJob, lockJob } from './store.ts';
 import { say, catchStops, type Context, context } from './context.ts';
-import { park, source, newJob, ACTIVE, DONE, blocker } from './jobs.ts';
+import { park, source, newJob, ACTIVE, DONE, blocker, recoveryFor } from './jobs.ts';
 import { plan, whoAmI, approve, replan } from './plan.ts';
 import { build } from './build.ts';
 import { shipJob } from './deliver.ts';
@@ -200,7 +200,10 @@ export async function factoryCommand(cwd: string, args: string[]) {
   if (verb === 'status') {
     print(
       positional[0]
-        ? loadJob(ctx.root, positional[0])
+        ? (() => {
+            const job = loadJob(ctx.root, positional[0]!);
+            return { ...job, recovery: recoveryFor(job) };
+          })()
         : listJobs(ctx.root).map(({ id, stage, title, pr, parked }) => ({
             id,
             stage,

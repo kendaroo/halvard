@@ -18,8 +18,12 @@ Prettier owns TypeScript formatting; run `npm run format` before committing. Nod
 
 `node scripts/verify-hosts.ts` is an optional check against the Claude and Codex CLIs installed on your machine. Add `--pi-loader /path/to/pi/dist/core/extensions/loader.js` to include Pi. It sends no model prompts, changes no trust settings and skips hosts that are missing.
 
+The data-only validation and approval-lifecycle modules in `core/shared/` are copied verbatim into the Herdr Watchtower mod; keep both copies byte-identical. The parity test checks this without introducing a build step. Herdr installation validates staged files before using the same transaction as core installation.
+
 ## Before a release
 
 Bump the version in `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` and `.grok-plugin/plugin.json` together and add a CHANGELOG entry. Run the checks on the final tree and read the packed file list, looking for private paths or details from other projects. A new document linked from README must also go in the `files` list of `package.json`.
 
 Load the plugin in each supported harness with hook trust approved, and check four things: the startup context appears, a read works on a protected branch, a write is denied there, and a write works on a feature branch. When hook command paths change, Claude Code and Codex ask for hook trust again; approve it by hand and never edit trust settings from code.
+
+Use [the native release checklist](docs/release-checks.md). CI protocol checks alone do not establish native loading, trust, approval UI or live Herdr rendering.

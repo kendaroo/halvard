@@ -10,7 +10,7 @@ import test from 'node:test';
 import { factoryConfig, RETRYABLE } from '../core/config/factory.ts';
 import { createJob, loadJob, recordEvent } from '../core/factory/store.ts';
 import { autoRetryDue } from '../core/factory/serve.ts';
-import { NEXT_STEP } from '../core/factory/jobs.ts';
+import { NEXT_STEP, recoveryFor } from '../core/factory/jobs.ts';
 
 test('the retry policy takes counts for retryable reasons only', () => {
   assert.deepEqual(factoryConfig({ retryPolicy: { infra: 1, conflict: 2 } }).retryPolicy, {
@@ -79,6 +79,24 @@ function parkedJob(t: TestContext, reason: string) {
 
 const context = (root: string, retryPolicy: Record<string, number>) =>
   ({ root, factory: { retryPolicy } }) as unknown as Context;
+
+test('recovery commands respect plan approval and tampering eligibility', (t) => {
+  const root = parkedJob(t, 'infra');
+  const job = loadJob(root, 'issue-7');
+  assert.equal(recoveryFor(job)!.command, 'factory build issue-7 --retry');
+  job.small = false;
+  assert.equal(recoveryFor(job)!.command, 'factory replan issue-7');
+  job.parked!.reason = 'tampered';
+  assert.equal(recoveryFor(job)!.command, 'factory replan issue-7');
+  job.plan = { digest: 'a'.repeat(64), approvedBy: 'human', at: new Date().toISOString() };
+  assert.equal(recoveryFor(job)!.command, 'factory build issue-7 --retry --checked');
+  job.parked!.reason = 'plan-changed';
+  assert.equal(recoveryFor(job)!.command, null);
+  job.parked!.reason = 'review-blocked';
+  assert.equal(recoveryFor(job)!.command, 'factory rework issue-7 --note <file>');
+  job.stage = 'committed';
+  assert.equal(recoveryFor(job), null);
+});
 
 test('serve retries a covered reason up to its count, then waits for a person', (t) => {
   const root = parkedJob(t, 'infra');

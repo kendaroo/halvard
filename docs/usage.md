@@ -22,10 +22,10 @@ Use the Herdr team for multi-file code changes where a second pair of eyes befor
 
 1. Open Herdr with one pane per team harness in the repository.
 2. In the lead's pane, ask for the team and give the task, for example: "use halvard-team. Task: ...".
-3. The first time in a repository, the lead asks you who leads, who develops, who reviews, whether an investigator takes part, and how far the lead may go with the other panes: watch and report, nudge, and answer permission prompts for reads, edits and the gate. It saves the answers in the `team` section of `.halvard.json`. Later runs show the saved team and ask whether to keep or change it.
+3. The first time in a repository, the lead asks you who leads, who develops, who reviews, whether an investigator takes part, and how far the lead may go with the other panes: watch and report, nudge, and answer permission prompts for reads, edits and the gate. It saves the answers in the `team` section of `.halvard.json`. Later runs show the saved team and use it; ask about changes only when requested or when active panes conflict with the saved roles.
 4. The lead runs preflight and reports everything missing in one message. It then creates the branch and task, and for risky code sends the investigator to read before writing the brief. If the investigation shows a design choice, the lead asks you.
 5. The lead briefs the dev with the acceptance criteria, known limits and the rule to stop when an existing test fails. It watches the panes and answers prompts inside the brief and the saved scope, one time each.
-6. The dev runs the gate as its last action and reports its session key. The lead briefs the reviewer to review in its pane; the reviewer writes `<reviewer>-verdict-round1.json` in the task workspace, and the lead records it with `review ... --pane` and the dev's key.
+6. The dev runs the gate as its last action and reports its session key. The lead first runs `review-prepare` with that key, then briefs the reviewer to inspect the prepared request and tree in its pane; the reviewer writes `<reviewer>-verdict-round1.json` in the task workspace including the prepared `request` and `tree`, and the lead records it with `review ... --pane` and the dev's key.
 7. After done, the lead offers a retro and runs it in its own pane over the Claude, Codex and Pi transcripts and the team files.
 8. You answer only what reaches you: a design choice, an out-of-scope request, a second blocked review, the retro questions, and commit, merge or push. On `main` the guard accepts only plain `git merge --ff-only` and `git branch -d` for shipping, each after your yes.
 
@@ -44,3 +44,11 @@ The gate is the command in `.halvard.json`. Run it exactly as the session contex
 The review runner sends the task and diff to a reviewer with no tools, from another harness unless [configuration](configuration.md) assigns the author's own harness with an explicit model for solo review. Every round after the first uses the reviewer of the round before it. A passing review records a completion receipt for the tree. Each task allows two rounds unless `reviewExceptions` raises the limit for that task.
 
 The task is marked done by a separate edit that changes only its status line. The guard allows that edit only when both a gate receipt and a review receipt match the current tree. Commit, merge, push and publish always wait for your explicit yes.
+
+## Inspect and recover
+
+Run `status` with the session runner whenever the next step is unclear. It names the actor, blocker and exact command, with JSON available through `--json`. Use `doctor --author <harness> --human` before the first task to distinguish missing configuration or executables from native trust/authentication checks that still need you.
+
+Finalize task notes before the gate and review. After review, keep follow-ups in the task workspace; editing task notes invalidates verification. Completion changes only status and is recorded after the file tool succeeds. A completed task still waits for explicit shipping approval.
+
+For first-time Team configuration, use a setup branch and obtain approval for configuration commit/merge before `task-start --team` from the clean configured base. Do not ask a dirty tree to start a new task, reset it, or manufacture a commit. For a task already underway without a Team marker, continue Solo or agree a new clean Team task; editing metadata alone never activates role enforcement.

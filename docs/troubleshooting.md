@@ -59,3 +59,9 @@ If the launch record has a coordinator PID but no reviewer PID, for example afte
 ## Package content differs
 
 Preview `install-user --repair`, then run `install-user --repair --apply`. For a vendored copy use `install-plan --repair` and `install --repair`. Save any intentional local edits first. Restart afterwards and approve hook trust again, since a running session keeps its original plugin copy.
+
+## Stale pane verdict or unclear current state
+
+Run the installed runner's `status --gate-session <developer-key>`. A Team pane verdict requires a request created by `review-prepare` before the reviewer reads the tree. An old verdict cannot be made current by rerunning the gate: prepare a new request, brief the reviewer again and record its new verdict. Keep task notes unchanged during that interval.
+
+An interrupted review uses `review-recover` only after the reviewer and its process group stopped. A failed completion tool leaves Team role enforcement active. Historical Watchtower/header chips are labeled Last; the status card names the time of its authoritative check, and becomes unavailable when that check goes stale.

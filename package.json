@@ -41,14 +41,16 @@
     "docs/stacks.md",
     "docs/troubleshooting.md",
     "CONTRIBUTING.md",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "docs/release-checks.md"
   ],
   "scripts": {
     "typecheck": "tsc",
     "test": "npm run typecheck && node --test tests/*.test.ts",
     "verify-install": "node scripts/verify-install.ts",
     "format": "prettier --write \"**/*.ts\"",
-    "format:check": "prettier --check \"**/*.ts\""
+    "format:check": "prettier --check \"**/*.ts\"",
+    "verify-hosts": "node scripts/verify-hosts.ts"
   },
   "pi": {
     "extensions": [

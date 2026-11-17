@@ -261,7 +261,7 @@ test('metrics and the board report every job, with titles escaped', async (t) =>
   assert.match(html, /&lt;script&gt;x&lt;\/script&gt;/);
   assert.doesNotMatch(html, /<script>x/);
   assert.match(html, /Parked \(1\)/);
-  assert.match(html, /Done \(1\)/);
+  assert.match(html, /Ready locally \(1\)/);
   assert.equal(listJobs(root).length, 2);
   await factoryCommand(root, ['board', '--out', join(root, '..', `board-${basename(root)}.html`)]);
   assert.ok(existsSync(join(root, '..', `board-${basename(root)}.html`)));

@@ -116,6 +116,7 @@ export function loadProject(cwd: string, proposed?: unknown): Project {
     'taskFiles',
     'doneMarker',
     'gate',
+    'gateInputs',
     'skillRoots',
     'requiredSkills',
     'readCommands',
@@ -144,6 +145,7 @@ export function loadProject(cwd: string, proposed?: unknown): Project {
     taskFiles: ['docs/tasks/**.md', 'tasks/**.md'],
     doneMarker: '**Status:** done.',
     gate: null,
+    gateInputs: [],
     skillRoots: ['.agents/skills'],
     requiredSkills: [],
     readCommands: [],
@@ -164,8 +166,12 @@ export function loadProject(cwd: string, proposed?: unknown): Project {
     'requiredSkills',
     'readOnlyTools',
     'extensions',
+    'gateInputs',
   ] as const) {
     strings(config[key], key);
+  }
+  if (config.gateInputs.some((path) => path.startsWith('/') || path.split('/').includes('..'))) {
+    throw new Error('gateInputs must contain repository-relative paths or patterns');
   }
   if (typeof config.doneMarker !== 'string' || !config.doneMarker) {
     throw new Error('doneMarker must be a nonempty string');

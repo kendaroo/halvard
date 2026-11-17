@@ -128,18 +128,26 @@ export function proposeSetup(cwd: string) {
     root,
     tree: fingerprint(root),
     projects,
+    detectedCheckInputs: projects
+      .filter((project) =>
+        project.commands.some((command) => command.evidence.includes('package.json')),
+      )
+      .map((project) => (project.path === '.' ? 'package.json' : `${project.path}/package.json`)),
     config: {
       version: 1,
       requiredSkills: [],
       ...existing,
       // A bootstrapped repo proposes its recorded stack gate until a gate is chosen.
       gate: existing.gate ?? (existing.stack?.gate.length ? existing.stack.gate : null),
+      gateInputs: existing.gateInputs ?? [],
       // Personal defaults stay personal; only repo-owned settings are proposed.
       workflow: { baseBranch, ...existing.workflow },
     },
     unresolved: [
       'Review project conventions and relevant skills; detection does not prescribe frameworks.',
       'Confirm a full gate command, including all workspace components and required services.',
+      'Review gateInputs for indirect check definitions. Package-manager manifests are protected automatically; list other wrappers, scenarios and build definitions explicitly.',
+      'Choose Solo, Team (Herdr), or Factory. For first-time Team setup, review and save the team configuration on a setup branch, then obtain approval to commit/merge it before starting a clean task from that base. Never switch or discard a dirty tree to satisfy task-start.',
       'Configure available independent reviewers and model preferences, and optionally assign each author a reviewer with an entry keyed by the author, such as "claude": {"reviewer": "codex"}; a same-harness reviewer needs an explicit model and reviews only headless. Every review round after the first uses the reviewer of the round before it.',
       'Confirm protected branches, branch naming, and task directory.',
     ],

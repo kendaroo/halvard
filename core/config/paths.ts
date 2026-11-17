@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 
 // Halvard keeps everything it writes for you under one hidden folder:
@@ -108,6 +108,10 @@ export function factoryHome(home = homedir()) {
 // The run log of solo and team work, kept for good; agents read it but never write it.
 export const logRoot = (home = homedir()) => resolve(dataRoot(home), 'logs');
 
+// Keep the existing ephemeral location, but expose it to every path guard. This
+// function only names the authority store; inspection must not create it.
+export const stateRoot = () => resolve(tmpdir(), `halvard-${process.getuid?.() ?? 'user'}`);
+
 // Retro logs, one per harness, shared by every repository. An earlier workspace kept them
 // at its top, and still does until migrate.
 export const retroLogRoot = (home = homedir()) =>
@@ -142,8 +146,8 @@ export function projectHoldsData(project: string, home = homedir()) {
 // excluded even when it sits inside one of them.
 export function protectedRoots(home = homedir()) {
   const workspace = workspaceRoot(home);
-  return [dataRoot(home), personalRoot(home), factoryHome(home)].filter(
-    (path, i, all) => all.indexOf(path) === i && path !== workspace,
+  return [stateRoot(), dataRoot(home), personalRoot(home), factoryHome(home)].filter(
+    (path, i, all) => all.indexOf(path) === i && (path === stateRoot() || path !== workspace),
   );
 }
 

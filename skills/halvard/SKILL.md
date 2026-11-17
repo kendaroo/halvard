@@ -9,7 +9,7 @@ Use [halvard-team](../halvard-team/SKILL.md) only when the user explicitly asks 
 
 ## Start or resume
 
-Read AGENTS.md, CLAUDE.md if present, .halvard.json and the task. Inspect the branch and existing changes. In your first message on a new task, restate the user's goal and the smallest change you expect to meet it, without waiting for confirmation. If the user gave an issue reference, fetch it and state its title; ask when the reference is ambiguous. If the evidence rules out the requested change, show it and stop. Never stash, reset, restore, clean or switch a dirty tree to manufacture a baseline.
+Read AGENTS.md, CLAUDE.md if present, .halvard.json and the task. Inspect the branch and existing changes. Use `doctor --author <harness> --human` before the first task and `status` whenever ownership, blockers or verification freshness are unclear. These read-only views distinguish configured tools from unverified native trust and authentication. In your first message on a new task, restate the user's goal and the smallest change you expect to meet it, without waiting for confirmation. If the user gave an issue reference, fetch it and state its title; ask when the reference is ambiguous. If the evidence rules out the requested change, show it and stop. Never stash, reset, restore, clean or switch a dirty tree to manufacture a baseline.
 
 Substantial tasks use [halvard-spec](../halvard-spec/SKILL.md) for observable acceptance criteria and a short plan before coding. Small, clear fixes proceed directly. Use `node <plugin-root>/bin/halvard.ts task-start <id> '<title>' --author <pi|codex|claude|grok|cursor>`; add `--fix` for fixes and `--small` for small tasks. The command creates the configured branch from the configured base only on a clean tree. Preserve existing work and ask how tasks should be separated when it blocks a new branch.
 
@@ -21,7 +21,7 @@ A task with an Approved plan section was approved before this session: implement
 
 Load [halvard-understand](../halvard-understand/SKILL.md) for unfamiliar code, [halvard-design](../halvard-design/SKILL.md) for consequential interface choices, and [halvard-implement](../halvard-implement/SKILL.md) for implementation slices. Use [halvard-debug](../halvard-debug/SKILL.md) for defects and [halvard-test](../halvard-test/SKILL.md) when writing tests. Use [halvard-write](../halvard-write/SKILL.md) for text another agent or a program reads. Read required and relevant project stack skills before editing. Name only skills actually loaded; do not read the whole catalog.
 
-Update task decisions, progress and next step at meaningful checkpoints. Keep credentials and machine-specific settings out of task files.
+Update task decisions, progress and next step at meaningful checkpoints. Finalize notes before the full gate and review; put later follow-ups in the external task workspace so they do not stale verification. Keep credentials and machine-specific settings out of task files.
 
 ## Finish every task
 

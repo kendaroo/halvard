@@ -38,8 +38,10 @@ export interface Outcome {
   followUps: string[];
   revertedAt: string | null;
   checkedAt: string;
-  // Nothing about it changes any more, so it is never fetched again.
+  // PR facts are frozen after the observation window; new reverts are still checked.
   final: boolean;
+  // Final PR facts still need ongoing observation of new base-branch reverts.
+  revertsCheckedAt?: string;
 }
 
 export function shipped(root: string, id: string): Shipped | null {
@@ -213,10 +215,11 @@ function fetchOutcome(
       `--since=${outcome.mergedAt}`,
       '-F',
       `--grep=This reverts commit ${outcome.mergeCommit}`,
-    ]).at(-1);
+    ]).at(0);
     outcome.revertedAt = revert ? revert[1] : null;
   }
   outcome.final = now.getTime() > merged + Math.max(FOLLOW_UP_DAYS, windowDays) * DAY;
+  outcome.revertsCheckedAt = now.toISOString();
   return outcome;
 }
 
@@ -265,7 +268,16 @@ export function refreshOutcomes(
       ) >=
       REFRESH_MS;
   const stale = tracked.filter((entry) => !entry.outcome?.final && due(entry));
-  if (!stale.length) return tracked;
+  const finalReverts = tracked.filter(
+    (entry) =>
+      entry.outcome?.final &&
+      entry.outcome.state === 'MERGED' &&
+      entry.outcome.mergeCommit &&
+      (force(entry) ||
+        now.getTime() - Date.parse(entry.outcome.revertsCheckedAt ?? entry.outcome.checkedAt) >=
+          REFRESH_MS),
+  );
+  if (!stale.length && !finalReverts.length) return tracked;
   const base = baseRef(root, baseBranch);
   const others = new Set(
     tracked.flatMap(({ outcome }) => (outcome?.mergeCommit ? [outcome.mergeCommit] : [])),
@@ -279,6 +291,26 @@ export function refreshOutcomes(
     failed.delete(failKey(root, entry));
     saveOutcome(root, entry.job.id, outcome);
     entry.outcome = outcome;
+  }
+  for (const entry of finalReverts) {
+    const outcome = entry.outcome!;
+    const recent = exec(
+      'git',
+      [
+        'log',
+        '--format=%cI',
+        base,
+        `--since=${new Date(now.getTime() - windowDays * DAY).toISOString()}`,
+        '-F',
+        `--grep=This reverts commit ${outcome.mergeCommit}`,
+      ],
+      root,
+    );
+    if (recent.status !== 0) throw new Error('cannot verify recent factory reverts');
+    const at = recent.stdout.trim().split('\n')[0];
+    if (at) outcome.revertedAt = at;
+    outcome.revertsCheckedAt = now.toISOString();
+    saveOutcome(root, entry.job.id, outcome);
   }
   return tracked;
 }

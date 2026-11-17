@@ -12,7 +12,7 @@ import {
 import { join, relative, resolve } from 'node:path';
 import { personalRoot } from '../config/paths.ts';
 import { loadProject, matches } from '../project.ts';
-import { protectedPatterns } from '../guard/protected.ts';
+import { manifestChecksChanged, protectedPatterns } from '../guard/protected.ts';
 import { digest } from '../state.ts';
 import { nested, planDigest, startTask } from '../workflow/tasks.ts';
 import { baseRef, changedFiles, exec, gitRunner, hasOrigin } from './ship.ts';
@@ -170,8 +170,21 @@ export function checkScope(
   }
 }
 
-function guardedChanges(worktree: string, base: string, patterns: string[]) {
-  return changedFiles(worktree, base).filter((file) => matches(file, patterns));
+function guardedChanges(run: Checkout) {
+  return changedFiles(run.worktree, run.start).filter((file) => {
+    if (matches(file, run.strictGuarded)) return true;
+    if (!matches(file, run.guarded)) return false;
+    try {
+      const before = exec('git', ['show', `${run.start}:${file}`], run.worktree);
+      const path = join(run.worktree, file);
+      // Links, deleted/new manifests and unreadable paths remain protected.
+      if (before.status !== 0 || !lstatSync(path).isFile() || realpathSync(path) !== path)
+        return true;
+      return manifestChecksChanged(before.stdout, readFileSync(path, 'utf8'));
+    } catch {
+      return true;
+    }
+  });
 }
 
 // The job's task checkout and what the runner read from it before any agent ran.
@@ -187,6 +200,7 @@ export interface Checkout {
   plan: string | null;
   gitConfig: string;
   guarded: string[];
+  strictGuarded: string[];
 }
 
 // A fresh checkout on the job's task branch, with the task file written by task-start.
@@ -236,6 +250,7 @@ export function checkout(ctx: Context, job: FactoryJob): Checkout {
     plan: planText === undefined ? null : planDigest(nested(planText)),
     gitConfig: gitConfig(worktree),
     guarded: protectedPatterns(loadProject(worktree)),
+    strictGuarded: protectedPatterns(loadProject(worktree), false),
   };
 }
 
@@ -251,7 +266,7 @@ export function checkTampering(ctx: Context, job: FactoryJob, run: Checkout) {
   if (job.tests && testDigest(run.worktree, job.tests.dir) !== job.tests.digest) {
     throw new Parked('tampered', `the frozen acceptance tests in ${job.tests.dir} changed`);
   }
-  const guarded = isolated(ctx, () => guardedChanges(run.worktree, run.start, run.guarded));
+  const guarded = isolated(ctx, () => guardedChanges(run));
   if (guarded.length) {
     throw new Parked('tampered', guarded.map((file) => `changed ${file}`).join('\n'));
   }

@@ -15,7 +15,7 @@ import {
   readText,
   singleLink,
 } from '../project.ts';
-import { projectHoldsData, protectedRoots, workspaceRoot } from '../config/paths.ts';
+import { projectHoldsData, protectedRoots, stateRoot, workspaceRoot } from '../config/paths.ts';
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { chain } from './shell.ts';
@@ -119,10 +119,11 @@ function workspacePath(cwd: string, file: unknown) {
 
 // A path in Halvard's own data outside the workspace: settings, installed copies and
 // factory jobs. Agents read it but never write it.
-function halvardDataPath(cwd: string, file: unknown) {
+export function halvardDataPath(cwd: string, file: unknown) {
   if (typeof file !== 'string' || file === '' || file.includes('\0')) return null;
   const physical = physicalPath(resolve(realpathSync(cwd), file));
   const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
+  if (inside(real(stateRoot()), physical)) return physical;
   if (inside(real(workspaceRoot()), physical)) return null;
   return protectedRoots().some((root) => inside(real(root), physical)) ? physical : null;
 }
@@ -334,7 +335,7 @@ export function normalize(project: Project, payload: HookPayload): Action {
       throw new Error('edit task files with an exact replacement or a whole-file write');
     }
     const before = readText(root, path);
-    return { kind: 'files', files: [{ path, before, after: before }] };
+    return { kind: 'files', files: [{ path, before, after: before, opaque: true }] };
   }
   // MCP servers act outside the hook's view of the project and the host
   // prompts for them natively; gate passes stay bound to the tree fingerprint.

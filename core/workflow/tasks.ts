@@ -15,6 +15,7 @@ import { AUTHOR_ERROR, authors, eligibleReviewers } from '../config/reviewers.ts
 import { makeDataDir, rootIsCurrent, workspaceRoot } from '../config/paths.ts';
 import { currentBranch, git, loadProject, projectPath, readText } from '../project.ts';
 import { privateDirectory } from '../state.ts';
+import { taskMetadataError } from '../config/contracts.js';
 import { clearTeamMarker, writeEvent, writeTeamMarker } from '../events.ts';
 
 // The marker keeps two repositories with the same name from sharing a folder.
@@ -67,21 +68,8 @@ export function readTask(project: Project, path: string): Task {
   if (!match) throw new Error('task has no workflow metadata; use task-start for portable tasks');
   const parsed: unknown = JSON.parse(match[1]!);
   const metadata = parsed as TaskMetadata;
-  if (
-    metadata.version !== 1 ||
-    !authors.includes(metadata.author) ||
-    typeof metadata.branch !== 'string' ||
-    !/^[a-f0-9]{40,64}$/.test(metadata.base) ||
-    typeof metadata.title !== 'string' ||
-    (metadata.plan !== undefined &&
-      (!metadata.plan ||
-        typeof metadata.plan !== 'object' ||
-        !/^[a-f0-9]{64}$/.test(String(metadata.plan.digest)) ||
-        typeof metadata.plan.approvedBy !== 'string' ||
-        typeof metadata.plan.at !== 'string'))
-  ) {
-    throw new Error('invalid task metadata');
-  }
+  const error = taskMetadataError(parsed);
+  if (error) throw new Error(error);
   git(project.root, ['cat-file', '-e', `${metadata.base}^{commit}`]);
   return { file, content, metadata };
 }

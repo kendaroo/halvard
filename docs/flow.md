@@ -11,7 +11,7 @@ flowchart TD
 
     ask --> mode{"Team run?"}
     mode -- "no, solo" --> start["Agent runs task-start: clean tree, feature/ or fix/ branch, docs/tasks/id.md"]
-    mode -- "yes, in Herdr" --> team["Ask for halvard-team in the Claude pane: lead, implementer, reviewer"]
+    mode -- "yes, in Herdr" --> team["Use halvard-team in the saved lead's pane; configure roles on a setup branch first"]
     team --> start
 
     start --> size{"Substantial or unclear?"}
@@ -23,13 +23,16 @@ flowchart TD
 
     build --> gate{"Gate passes?"}
     gate -- no --> build
-    gate -- yes --> review{"Independent review passes?"}
+    gate -- yes --> transport{"Team pane review?"}
+    transport -- yes --> prepared["Lead runs review-prepare; reviewer reads that tree and echoes request/tree in its verdict"]
+    prepared --> review{"Independent review passes?"}
+    transport -- no --> review
     review -- "blocked, round 1" --> fix["Agent fixes once, reruns gate, asks for re-review"]
     fix --> review
     review -- "blocked again" --> more{"You allow another round with a reviewExceptions entry?"}
     more -- yes --> build
     more -- no --> open["Task stays open; you resolve the remaining findings"]
-    review -- yes --> done["Agent marks the task done and shows the diff"]
+    review -- yes --> done["Agent changes only task status to done; successful edit records completion, then shows the diff"]
     done --> retro{"Run the offered retro?"}
     retro -- yes --> grill["halvard-retro reads workflow events, grills you per finding, appends the retro log"]
     grill --> ship
@@ -38,6 +41,8 @@ flowchart TD
     build -. "switch harness" .-> handoff["halvard-handoff, then task-resume in the new tool"]
     handoff -.-> build
 ```
+
+Use the installed runner's `doctor --author <harness> --human` before the first task and `status` whenever the next step is unclear. Finalize task notes before the gate and review. A tree change or a new gate receipt requires a new prepared pane request and fresh review.
 
 ## New service
 

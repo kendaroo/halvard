@@ -40,10 +40,41 @@ export const NEXT_STEP: Record<string, string> = {
   tampered:
     'Inspect the worktree and your Git settings, then `factory build <job> --retry --checked`.',
   'out-of-scope': 'Widen the job scope or rework with a note; the change touched files it may not.',
-  'plan-changed': 'Plan the job again with `factory replan <job>`.',
+  'plan-changed': 'Restore the exact approved plan.md, or create and approve a new planned job.',
   'stopped-by-human':
     'Remove `factory:stop` and add `factory:retry` when the job should run again.',
 };
+
+// Shared by issue comments, status and the board. Never prescribe rework/build for a
+// large job that has not reached plan approval: those commands correctly refuse it.
+export function recoveryFor(job: FactoryJob) {
+  if (job.stage !== 'parked') return null;
+  if (job.parked?.reason === 'plan-changed' && job.plan?.approvedBy)
+    return {
+      command: null,
+      next: NEXT_STEP['plan-changed']!,
+      preserves: 'The approved plan is never silently replaced.',
+    };
+  if (!job.small && !job.plan?.approvedBy)
+    return {
+      command: `factory replan ${job.id}`,
+      next: 'Resolve the planning failure, then request a new plan and approve it before building.',
+      preserves: 'The brief and prior plan evidence remain in the job folder.',
+    };
+  if (job.parked?.reason === 'tampered')
+    return {
+      command: `factory build ${job.id} --retry --checked`,
+      next: NEXT_STEP.tampered!,
+      preserves: 'Inspect the old checkout first; retry creates a fresh checkout.',
+    };
+  const reason = job.parked?.reason ?? 'infra';
+  const note = ['agent-blocked', 'review-blocked', 'holdout-failed'].includes(reason);
+  return {
+    command: note ? `factory rework ${job.id} --note <file>` : `factory build ${job.id} --retry`,
+    next: NEXT_STEP[reason] ?? 'Inspect the parked reason and decide how to proceed.',
+    preserves: 'Inspect the old checkout first; retry creates a fresh checkout.',
+  };
+}
 
 export function park(ctx: Context, job: FactoryJob, reason: string, detail: string) {
   job.stage = 'parked';
@@ -52,7 +83,10 @@ export function park(ctx: Context, job: FactoryJob, reason: string, detail: stri
   recordEvent(ctx.root, job.id, 'parked', { reason, detail: job.parked.detail });
   say(`${job.id} parked (${reason}): ${detail.split('\n')[0]}`);
   if (job.issue) {
-    const next = NEXT_STEP[reason];
+    const recovery = recoveryFor(job);
+    const next = recovery
+      ? `${recovery.next}${recovery.command ? ` Run \`${recovery.command}\`.` : ''} ${recovery.preserves}`
+      : null;
     const auto = ctx.factory.retryPolicy[reason] ?? 0;
     const body = `The Halvard factory parked job \`${job.id}\`: **${reason}**.\n\n${detail}\n\n${
       job.worktree ? `The worktree is kept at \`${job.worktree}\` for inspection.\n\n` : ''

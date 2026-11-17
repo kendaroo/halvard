@@ -28,7 +28,10 @@ export async function readTeam(root) {
   }
 }
 
-const inside = (root) => (pane) => pane.cwd === root || pane.cwd?.startsWith(`${root}/`);
+const inside = (root) => (pane) => {
+  const repos = shared("halvard.repos") ?? {};
+  return Object.hasOwn(repos, pane.cwd ?? "") ? repos[pane.cwd] === root : pane.cwd === root;
+};
 
 // Returns null when the hall opened or was already open, else what stopped it.
 export async function summon(root, cx) {
@@ -39,10 +42,14 @@ export async function summon(root, cx) {
   const roles = Object.fromEntries(
     Object.entries(shared("halvard.roles") ?? {}).filter(([pane]) => live.some((p) => p.pane === pane)),
   );
-  const open = live.find((p) => roles[p.pane] === "lead" && inside(root)(p));
-  if (open) {
-    run("pane.focus", { pane: open.pane });
-    return null;
+  const existing = live.find((p) => roles[p.pane] === "lead" && inside(root)(p)) ?? live.find((p) => roles[p.pane] && inside(root)(p));
+  const inHall = (role) => existing && live.find((p) => p.tab === existing.tab && roles[p.pane] === role && inside(root)(p));
+  for (const role of ["lead", "dev", "reviewer", "investigator"]) {
+    const p = inHall(role);
+    const harness = team[role];
+    if (p?.program?.agent && harness && p.program.name !== command(harness)) {
+      return `Saved ${role} is ${harness}, but its existing pane runs ${p.program.name}. Review the team configuration and close or reassign that pane yourself; working agents were preserved.`;
+    }
   }
 
   const waitFor = async (found) => {
@@ -64,22 +71,22 @@ export async function summon(root, cx) {
         panes().find((p) => !before.has(p.pane) && (inTab ? p.tab === inTab : !tabs.has(p.tab)))?.pane ?? null,
     );
   };
-  let hall = null;
+  let hall = existing?.tab ?? null;
   const split = async (pane, place, harness) => {
     run("pane.focus", { pane });
     if (!(await waitFor(() => focused()?.pane === pane))) return null;
     return newPane("terminal.open", { argv: [command(harness)], folder: root, place }, hall);
   };
 
-  const lead = await newPane("tab.new", { name: "hall", folder: root, argv: [command(team.lead)] }, null);
+  const lead = inHall("lead")?.pane ?? (existing ? await split(existing.pane, "left", team.lead) : await newPane("tab.new", { name: "hall", folder: root, argv: [command(team.lead)] }, null));
   if (!lead) return `Herdr did not open the hall tab. Is ${command(team.lead)} installed and on PATH?`;
   hall = panes().find((p) => p.pane === lead)?.tab ?? null;
   roles[lead] = "lead";
-  const dev = await split(lead, "right", team.dev);
+  const dev = inHall("dev")?.pane ?? await split(lead, "right", team.dev);
   if (dev) roles[dev] = "dev";
-  const reviewer = dev && (await split(dev, "down", team.reviewer));
+  const reviewer = inHall("reviewer")?.pane ?? (dev && (await split(dev, "down", team.reviewer)));
   if (reviewer) roles[reviewer] = "reviewer";
-  const investigator = team.investigator && (await split(lead, "down", team.investigator));
+  const investigator = team.investigator && (inHall("investigator")?.pane ?? await split(lead, "down", team.investigator));
   if (investigator) roles[investigator] = "investigator";
   setShared("halvard.roles", roles);
   run("pane.focus", { pane: lead });

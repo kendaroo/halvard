@@ -5,6 +5,7 @@ import type {
   ReviewRecord,
   ReviewVerdict,
   ReviewerSettings,
+  PaneReviewRequest,
 } from '../types.ts';
 import { HARNESSES } from '../types.ts';
 import { spawn, spawnSync } from 'node:child_process';
@@ -183,7 +184,13 @@ export function parseVerdict(
   ) {
     throw new Error('review claims pass with unresolved findings');
   }
-  return result;
+  // Reviewer output supplies a verdict, never authoritative record metadata.
+  return {
+    verdict: result.verdict,
+    standards: result.standards,
+    spec: result.spec,
+    findings: result.findings,
+  };
 }
 
 function execute(
@@ -322,6 +329,93 @@ export const reviewKey = (task: Task) =>
     task.metadata.reviewCycle,
   ]);
 
+// Prepare before the reviewer reads the tree. A verdict cannot choose or refresh its own
+// evidence identity; the request is held in private workflow state.
+export async function preparePaneReview(
+  cwd: string,
+  path: string,
+  options: { author: string; reviewer: string; round: number; gateSession: string },
+) {
+  const project = loadProject(cwd);
+  const task = readTask(project, path);
+  const { root, config } = project;
+  const { author, reviewer, round, gateSession } = options;
+  if (!(HARNESSES as readonly string[]).includes(reviewer) || reviewer === author) {
+    throw new Error(`reviewer ${reviewer} is not independent of author ${author}`);
+  }
+  if (task.metadata.author !== author || currentBranch(root) !== task.metadata.branch) {
+    throw new Error('pane review author or branch does not match the task');
+  }
+  const exception = Object.hasOwn(config.workflow.reviewExceptions, task.file)
+    ? config.workflow.reviewExceptions[task.file]
+    : null;
+  if (!Number.isInteger(round) || round < 1 || round > (exception?.maxRound ?? 2)) {
+    throw new Error('review round exceeds the configured task limit');
+  }
+  const tree = fingerprint(root);
+  const gate = await withState(root, gateSession, (state) => state.pass);
+  if (!gate || gate.tree !== tree || !gate.at) {
+    throw new Error('run the full session gate on this tree before preparing pane review');
+  }
+  const cycle = reviewKey(task);
+  const request = await withState(root, cycle, (state) => {
+    if (state.running) throw new Error('review is already running');
+    const records = [state.first, state.second, ...(state.extraReviews ?? [])];
+    if (records.some((record) => record?.round === round))
+      throw new Error('review round already recorded');
+    const preceding = records.find((record) => record?.round === round - 1);
+    if (round > 1 && !preceding) throw new Error('run the preceding review round first');
+    if (preceding && preceding.reviewer !== reviewer) {
+      throw new Error(
+        `round ${preceding.round} was reviewed by ${preceding.reviewer}; re-review with the same reviewer`,
+      );
+    }
+    const binding = {
+      task: task.file,
+      cycle,
+      author,
+      reviewer,
+      round,
+      tree,
+      gateSession,
+      gateAt: gate.at!,
+    };
+    const existing = state.paneRequest;
+    if (
+      existing &&
+      Object.entries(binding).every(
+        ([key, value]) => existing[key as keyof PaneReviewRequest] === value,
+      )
+    )
+      return existing;
+    const next = { ...binding, id: digest([binding, randomUUID()]), at: new Date().toISOString() };
+    state.paneRequest = next;
+    state.pass = null;
+    return next;
+  });
+  if (fingerprint(root) !== tree)
+    throw new Error('tree changed while preparing pane review; run the gate again');
+  const workspace = taskWorkspace(root, basename(task.file, '.md'));
+  const file = join(workspace, `${reviewer}-request-round${round}.json`);
+  const temp = join(workspace, `.${randomUUID()}.request.tmp`);
+  writeFileSync(temp, JSON.stringify(request, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  renameSync(temp, file);
+  logEvent(project, 'review-ready', {
+    harness: author,
+    session: gateSession,
+    reviewer,
+    round,
+    tree,
+  });
+  return {
+    ...request,
+    requestFile: file,
+    verdictFile: join(workspace, `${reviewer}-verdict-round${round}.json`),
+    instruction:
+      'Review this tree and gate evidence. Include request and tree in the verdict. Any tree or gate change requires a new request and a new review.',
+  };
+}
+
 export async function runReview(
   cwd: string,
   path: string,
@@ -384,7 +478,7 @@ export async function runReview(
     throw new Error('run the full session gate on this tree before independent review');
   }
   const snapshot = `VERIFIED GATE RECEIPT ${JSON.stringify(gate)}\n\n${reviewSnapshot(project, task)}`;
-  const { previous, deferrals } = await withState(root, key, (state) => {
+  const { previous, deferrals, paneRequest } = await withState(root, key, (state) => {
     if (state.running) {
       throw new Error(
         'review is already running; recover a stale run only after stopping its reviewer',
@@ -414,6 +508,23 @@ export async function runReview(
         throw new Error('additional review round already recorded');
       }
     }
+    const request = state.paneRequest;
+    if (
+      pane &&
+      (!request ||
+        request.task !== task.file ||
+        request.cycle !== key ||
+        request.author !== author ||
+        request.reviewer !== reviewer ||
+        request.round !== round ||
+        request.tree !== before ||
+        request.gateSession !== gateSession ||
+        request.gateAt !== gate.at)
+    ) {
+      throw new Error(
+        'pane review request is missing or stale; run review-prepare, then ask the reviewer to review that request',
+      );
+    }
     const deferrals = approvedDeferrals(task, config, [
       state.first,
       state.second,
@@ -427,13 +538,21 @@ export async function runReview(
       startedAt: new Date().toISOString(),
     };
     state.pass = null;
-    return { previous: preceding, deferrals };
+    return { previous: preceding, deferrals, paneRequest: pane ? request! : null };
   });
   const prompt =
     brief +
     (previous ? rereview(previous) : '') +
     (deferrals.length ? deferred(deferrals) : '') +
     snapshot;
+  logEvent(project, 'review-start', {
+    harness: author,
+    session: gateSession!,
+    reviewer,
+    round,
+    run,
+    tree: before,
+  });
   let scratch;
   try {
     const workspace = taskWorkspace(root, basename(task.file, '.md'));
@@ -446,6 +565,12 @@ export async function runReview(
         throw new Error(`pane reviewer has not written ${file}`);
       }
       text = readFileSync(file, 'utf8');
+      const envelope = JSON.parse(text) as { request?: unknown; tree?: unknown } | null;
+      if (!envelope || envelope.request !== paneRequest!.id || envelope.tree !== before) {
+        throw new Error(
+          'pane verdict does not match the prepared request and tree; request a new review',
+        );
+      }
     } else {
       scratch = mkdtempSync(join(tmpdir(), 'workflow-review-'));
       chmodSync(scratch, 0o700);
@@ -527,12 +652,15 @@ export async function runReview(
         state[round === 1 ? 'first' : 'second'] = { ...record, report };
       }
       state.pass = verdict.verdict === 'pass' ? { tree: before, base: task.metadata.base } : null;
+      state.paneRequest = null;
     });
     logEvent(project, 'review', {
       harness: author,
       session: key,
       // The chat whose gate the review checked; the Herdr pane headers show the review there.
       gateSession,
+      run,
+      tree: before,
       task: basename(task.file, '.md'),
       reviewer,
       round,

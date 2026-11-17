@@ -52,6 +52,7 @@ export async function holdouts(
             container: {
               ...config,
               network: 'none',
+              env: [],
               mounts: config.mounts.map((mount) => ({ ...mount, readonly: true })),
             },
           },

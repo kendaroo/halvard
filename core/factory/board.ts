@@ -13,7 +13,8 @@ import {
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { jobEvents, jobFile, listJobs, repoHome } from './store.ts';
-import { classRates, trackedJobs } from './outcomes.ts';
+import { classRates, trackedJobs, loadOutcome } from './outcomes.ts';
+import { recoveryFor } from './jobs.ts';
 
 // Agent spend recorded in the current calendar month (UTC), across every job.
 export function monthSpend(root: string, now = new Date()) {
@@ -105,7 +106,8 @@ const COLUMNS: { title: string; stages: string[] }[] = [
     title: 'Building',
     stages: ['approved', 'testing', 'building', 'gating', 'reviewing', 'shipping'],
   },
-  { title: 'Done', stages: ['committed', 'pr-open'] },
+  { title: 'Ready locally', stages: ['committed'] },
+  { title: 'Pull requests', stages: ['pr-open'] },
   { title: 'Parked', stages: ['parked'] },
 ];
 
@@ -116,16 +118,20 @@ const link = (url: string | null | undefined, text: string) =>
 const jobPage = (root: string, id: string) => jobFile(root, id, 'job.html');
 
 function card(root: string, job: FactoryJob) {
+  const recovery = recoveryFor(job);
+  const outcome = job.pr ? loadOutcome(root, job.id) : null;
+  const stage = outcome?.state === 'MERGED' ? 'merged' : job.stage;
   return `<article class="card ${job.stage === 'parked' ? 'parked' : ''}">
-<header><a class="id" href="${escape(pathToFileURL(jobPage(root, job.id)).href)}">${escape(job.id)}</a><span class="stage">${escape(job.stage)}</span></header>
+<header><a class="id" href="${escape(pathToFileURL(jobPage(root, job.id)).href)}">${escape(job.id)}</a><span class="stage">${escape(stage)}</span></header>
 <p class="title">${escape(job.title)}</p>
 <dl>
 ${job.issue ? `<dt>Issue</dt><dd>${link(job.issue.url, `#${job.issue.number}`)}</dd>` : ''}
 <dt>Author</dt><dd>${escape(job.author)}</dd>
 ${job.reviewer ? `<dt>Review</dt><dd>${escape(job.reviewer)}, round ${job.round}</dd>` : ''}
-<dt>Cost</dt><dd>$${job.costUsd.toFixed(2)}${job.fixPasses ? `, ${job.fixPasses} fix pass${job.fixPasses > 1 ? 'es' : ''}` : ''}</dd>
+<dt>Reported spend</dt><dd>$${job.costUsd.toFixed(2)}${job.author === 'claude' ? '' : ' · author unmetered'}${job.fixPasses ? `, ${job.fixPasses} fix pass${job.fixPasses > 1 ? 'es' : ''}` : ''}</dd>
 ${job.pr ? `<dt>PR</dt><dd>${link(job.pr, 'open')}</dd>` : ''}
 ${job.parked ? `<dt>Parked</dt><dd><strong>${escape(job.parked.reason)}</strong>: ${escape(job.parked.detail.split('\n')[0])}</dd>` : ''}
+${recovery ? `<dt>Next</dt><dd>${escape(recovery.next)} ${recovery.command ? `<code>${escape(recovery.command)}</code>` : ''}</dd>` : ''}
 </dl>
 </article>`;
 }
@@ -162,10 +168,10 @@ export function boardHtml(root: string, now = new Date()) {
     ['Review blocks round 1', percent(numbers.firstReviewBlockRate)],
     ['Parked', percent(numbers.parkRate)],
     [
-      'Mean cost per finished job',
+      'Mean reported spend per finished job',
       numbers.meanCostPerFinishedUsd === null ? 'n/a' : `$${numbers.meanCostPerFinishedUsd}`,
     ],
-    ['Spent this month', `$${numbers.monthSpendUsd}`],
+    ['Reported spend this month', `$${numbers.monthSpendUsd}`],
     ['Human edits after merge', percent(numbers.humanEditRate)],
   ];
   return `<!doctype html>
@@ -173,6 +179,7 @@ export function boardHtml(root: string, now = new Date()) {
 <meta http-equiv="refresh" content="30"><title>Halvard factory board</title>
 <style>${STYLE}</style></head><body>
 <h1>Halvard factory</h1>
+<p class="sub">Spend includes reported agent costs. Non-Claude author runs and all reviewer runs are unmetered; $0 does not mean free.</p>
 <p class="sub">${escape(root)} · updated ${escape(now.toISOString().replace('T', ' ').slice(0, 16))} UTC</p>
 <section class="tiles">${tiles.map(([label, value]) => `<div class="tile"><b>${escape(value)}</b><span>${escape(label)}</span></div>`).join('')}</section>
 <section class="board">
@@ -260,13 +267,14 @@ export function jobHtml(root: string, job: FactoryJob, board: string, now = new 
 ${job.issue ? `<dt>Issue</dt><dd>${link(job.issue.url, `#${job.issue.number}`)}</dd>` : ''}
 <dt>Author</dt><dd>${escape(job.author)}</dd>
 ${job.reviewer ? `<dt>Review</dt><dd>${escape(job.reviewer)}, round ${job.round}</dd>` : ''}
-<dt>Cost</dt><dd>$${job.costUsd.toFixed(2)}, ${job.fixPasses} fix pass(es)</dd>
+<dt>Reported spend</dt><dd>$${job.costUsd.toFixed(2)}, ${job.fixPasses} fix pass(es); reviewer spend is unmetered${job.author === 'claude' ? '' : ', author spend is unmetered'}</dd>
 ${job.branch ? `<dt>Branch</dt><dd>${escape(job.branch)}</dd>` : ''}
 ${job.worktree ? `<dt>Worktree</dt><dd>${escape(job.worktree)}</dd>` : ''}
 ${job.pr ? `<dt>PR</dt><dd>${link(job.pr, job.pr)}</dd>` : ''}
 ${job.parked ? `<dt>Parked</dt><dd><strong>${escape(job.parked.reason)}</strong></dd>` : ''}
 </dl></section>
 ${job.parked ? `<pre>${escape(job.parked.detail)}</pre>` : ''}
+${job.parked ? `<h2>Next action</h2><pre>${escape(JSON.stringify(recoveryFor(job), null, 2))}</pre>` : ''}
 <h2>Timeline</h2>
 <table>${jobEvents(root, job.id).map(timelineRow).join('\n')}</table>
 ${text('Brief', read(file('brief.md')))}

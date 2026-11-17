@@ -20,7 +20,7 @@ import { factoryConfig } from '../core/config/factory.ts';
 import { factoryCommand } from '../core/factory/command.ts';
 import { sampled } from '../core/factory/checks.ts';
 import { metrics } from '../core/factory/board.ts';
-import { changeClass, ciState } from '../core/factory/outcomes.ts';
+import { changeClass, ciState, refreshOutcomes, trackRecord } from '../core/factory/outcomes.ts';
 import { changedFiles } from '../core/factory/ship.ts';
 import {
   createJob,
@@ -592,4 +592,59 @@ test('a retro job that changes code parks, and serve starts a retro when one is 
   // Not due again until the period has passed.
   await factoryCommand(fresh, ['serve', '--once']);
   assert.equal(existsSync(jobFile(fresh, id, 'job.json')), true);
+});
+
+test('final PR facts still observe a new revert of an old merge', (t) => {
+  const calls = stubs(t);
+  const root = repo(t);
+  const merged = daysAgo(40);
+  execFileSync('git', ['commit', '--amend', '--no-edit', '-q'], {
+    cwd: root,
+    env: { ...process.env, GIT_AUTHOR_DATE: merged, GIT_COMMITTER_DATE: merged },
+  });
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  const pr = shippedJob(root, 'old-final', { class: 'docs', files: ['source.txt'], head });
+  const state = calls.github.read();
+  state.views = { [pr]: pull('MERGED', head, { mergedAt: merged, mergeCommit: head }) };
+  calls.github.write(state);
+  const before = refreshOutcomes(root, 'main', 30, { force: () => true });
+  assert.equal(before[0]!.outcome!.final, true);
+  execFileSync(
+    'git',
+    ['commit', '--allow-empty', '-qm', `Revert old change\n\nThis reverts commit ${head}.`],
+    { cwd: root },
+  );
+  const now = new Date(Date.now() + 1000);
+  const after = refreshOutcomes(root, 'main', 30, { force: () => true, now });
+  assert.ok(after[0]!.outcome!.revertedAt);
+  assert.equal(trackRecord(after, 'docs', now.getTime(), 30).reverts, 1);
+});
+
+test('sealed holdouts receive neither default model credentials nor extra container environment', async (t) => {
+  const calls = stubs(t);
+  const dir = holdoutDir(t, 'implemented');
+  writeFileSync(
+    join(dir, 'check.js'),
+    'if(process.env.OPENAI_API_KEY || process.env.AUDIT_CANARY) process.exit(1);\n',
+  );
+  env(t, { OPENAI_API_KEY: 'harmless-model-canary', AUDIT_CANARY: 'harmless-extra-canary' });
+  const root = holdoutRepo(
+    t,
+    dir,
+    {},
+    {
+      container: {
+        image: 'halvard-factory-test',
+        runner: join(pluginRoot, 'bin/halvard.ts'),
+        env: ['OPENAI_API_KEY', 'AUDIT_CANARY'],
+      },
+    },
+  );
+  await run(t, root, 'sealed-env');
+  assert.equal(loadJob(root, 'sealed-env').stage, 'committed');
+  const check = calls
+    .docker()
+    .find((args) => args.some((arg) => arg.includes('-holdout-scenarios-')))!;
+  const names = check.filter((_, i) => check[i - 1] === '-e');
+  assert.deepEqual(names.sort(), ['HALVARD_FACTORY_BASE', 'HALVARD_HOLDOUT_DIR', 'TMPDIR']);
 });

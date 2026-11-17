@@ -13,6 +13,7 @@ import * as fs from "fs/promises";
 import { FEED, appendEvents, summarize, terminalVerdicts, verdicts, watchShown } from "./log.js";
 import { readTeam, summon } from "./summon.js";
 import { readTask } from "./task.js";
+import { workflowView, attentionPane } from "./workflow.js";
 
 const FACES = {
   calm: { eyes: "^   ^", mouth: " \\_/ ", says: "calm: nothing stirs in the hall" },
@@ -124,6 +125,15 @@ export default class Watch extends View {
     this.taskFor = null;
     this.polls = 0;
     this.sagaOpen = false;
+    this.statsOpen = false;
+    this.skillsOpen = false;
+    this.guardianOpen = false;
+    this.taskExpanded = false;
+    this.status = null;
+    this.statusFor = null;
+    this.statusBusy = false;
+    this.statusError = null;
+    this.readError = null;
     this.events = [];
     // Log folders being watched, each with { root }; the entry is replaced when a folder is
     // watched again, so the watchers of an earlier entry stop.
@@ -149,6 +159,7 @@ export default class Watch extends View {
       if (this.root && ++this.polls % 5 === 0) {
         this.refreshTeam(cx);
         this.refreshTask(cx);
+        this.refreshStatus(cx);
       }
       this.follow(cx, true);
       this.discover(cx);
@@ -193,6 +204,7 @@ export default class Watch extends View {
     if (cwd === this.cwd && !(retry && this.root && !this.dir)) return;
     this.cwd = cwd;
     cx.spawn(async (cx) => {
+      try {
       const root = await repoRoot(cwd);
       if (this.cwd !== cwd) return;
       const dir = root ? await logDir(this.logs, root) : null;
@@ -211,6 +223,9 @@ export default class Watch extends View {
       this.root = root;
       this.dir = dir;
       this.events = [];
+      this.readError = null;
+      this.status = null;
+      this.statusFor = null;
       this.refreshTask(cx);
       if (dir) {
         const events = await readLog(dir);
@@ -219,8 +234,54 @@ export default class Watch extends View {
         this.publish(root, events);
         this.watch(cx, root, dir);
       }
+      this.refreshStatus(cx);
       this.place();
       cx.notify();
+      } catch (error) {
+        if (this.cwd !== cwd) return;
+        this.readError = `Cannot read this repository: ${String(error)}`;
+        this.shown = cwd;
+        this.root = null;
+        this.dir = null;
+        this.task = null;
+        this.team = null;
+        this.status = null;
+        cx.notify();
+      }
+    });
+  }
+
+  // Read authoritative state through the trusted runner that logged this session. The
+  // command has no model calls or writes. Older installations fall back to clearly
+  // labeled historical events until restarted with a runner that supports status.
+  refreshStatus(cx) {
+    const root = this.root;
+    const branch = this.branch();
+    const key = `${root}\n${branch}`;
+    if (!root || this.statusBusy) return;
+    const session = [...this.events].reverse().find((e) => e.kind === "session" && typeof e.runner === "string" && e.runner.startsWith("/") && e.runner.endsWith("/bin/halvard.ts"));
+    if (!session) return;
+    this.statusBusy = true;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("node", [session.runner, "status", "--json"], { cwd: root });
+        if (`${this.root}\n${this.branch()}` !== key) return;
+        if (r.code !== 0) throw new Error(r.stderr || r.stdout || "Status command failed");
+        const status = JSON.parse(r.stdout);
+        if (status.version !== 1 || status.root !== root || status.branch !== branch) throw new Error("Status belongs to another repository or branch");
+        this.status = status;
+        this.statusFor = key;
+        this.statusError = null;
+      } catch (error) {
+        if (`${this.root}\n${this.branch()}` === key) {
+          this.status = null;
+          this.statusFor = key;
+          this.statusError = `Live status unavailable: ${String(error)}`;
+        }
+      } finally {
+        this.statusBusy = false;
+        cx.notify();
+      }
     });
   }
 
@@ -250,6 +311,7 @@ export default class Watch extends View {
       this.task = task;
       this.taskFor = key;
       if (changed) cx.notify();
+      this.refreshStatus(cx);
     });
   }
 
@@ -340,10 +402,14 @@ export default class Watch extends View {
           this.publish(root, events);
           if (dir === this.dir) {
             this.events = events;
+            this.readError = null;
+            this.refreshStatus(cx);
             cx.notify();
           }
           for (const folder of await subfolders(dir)) follow(folder);
         } while (again);
+      } catch (error) {
+        if (dir === this.dir) { this.readError = `Run log unavailable: ${String(error)}`; cx.notify(); }
       } finally {
         reading = false;
       }
@@ -455,7 +521,7 @@ export default class Watch extends View {
   }
 
   scoreboard(t, s) {
-    const tile = (label, value, color) => this.tile(t, label, value, color);
+    const tile = (label, value, color) => this.tile(t, label, value, color, label);
     const row = (tiles) => h_flex().flex_none().gap(6).children(tiles);
     return v_flex()
       .flex_none()
@@ -464,7 +530,7 @@ export default class Watch extends View {
       .child(
         row([
           tile("blocked", s.score.blocked, t.blocked),
-          tile("asked", s.score.asked, t.accent),
+          tile("prompts shown", s.score.asked, t.accent),
           tile("granted", s.score.granted, t.done),
           tile("streak", s.streak, t.done),
         ]),
@@ -514,19 +580,19 @@ export default class Watch extends View {
   taskCard(t, s, branch, task) {
     const v = Object.hasOwn(s.branches, branch) ? s.branches[branch] : {};
     const gate = v.gate
-      ? this.chip(t, `gate ${v.gate.passed ? "held" : "fell"} ${clock(v.gate.at)}`, v.gate.passed ? t.done : t.blocked)
+      ? this.chip(t, `Last gate ${v.gate.passed ? "passed" : "failed"} ${clock(v.gate.at)}`, v.gate.passed ? t.done : t.blocked)
       : this.chip(t, "no gate yet", t.dim);
     const review = v.review
       ? this.chip(
           t,
-          `review${v.review.round ? ` r${v.review.round}` : ""} ${v.review.verdict === "pass" ? "passed" : "blocked"}`,
+          `Last review${v.review.round ? ` r${v.review.round}` : ""} ${v.review.verdict === "pass" ? "passed" : "blocked"}`,
           v.review.verdict === "pass" ? t.done : t.blocked,
         )
       : this.chip(t, "no review yet", t.dim);
     return v_flex()
       .flex_none()
       .gap(6)
-      .child(this.heading(t, "THIS SAGA"))
+      .child(this.heading(t, "CURRENT TASK"))
       .child(
         v_flex()
           .id("task-card")
@@ -536,8 +602,9 @@ export default class Watch extends View {
           .py(8)
           .rounded(6)
           .bg(t.raised)
-          .tooltip(wrapped(task.next ? `next: ${task.next}` : task.title))
-          .child(div().max_h(40).overflow_hidden().text_size(13).font_semibold().text_color(t.foreground).child(clip(task.title, 60)))
+          .tooltip(wrapped(`${task.title}\n${task.file}\n${task.next ?? ""}`))
+          .on_click((_e, cx) => { this.taskExpanded = !this.taskExpanded; cx.notify(); })
+          .child(div().max_h(this.taskExpanded ? 400 : 40).overflow_hidden().text_size(13).font_semibold().text_color(t.foreground).child(this.taskExpanded ? task.title : clip(task.title, 80)))
           .child(div().truncate().text_size(11.5).text_color(t.dim).child(branch + (task.status ? `  ·  ${task.status}` : "")))
           .child(h_flex().flex_wrap().gap(6).child(gate).child(review))
           .when(Boolean(task.next), (el) =>
@@ -593,7 +660,7 @@ export default class Watch extends View {
       .items_center()
       .when(this.sagaOpen, (el) => el.on_click(toggle))
       .child(svg(`mods/workspace-chrome/chevron-${this.sagaOpen ? "down" : "right"}.svg`).size(11).flex_none().text_color(t.dim))
-      .child(div().text_size(10.5).font_semibold().text_color(t.muted).child("THE SAGA"))
+      .child(div().text_size(10.5).font_semibold().text_color(t.muted).child("EVENT FEED / SAGA"))
       .child(div().flex_1().text_size(10.5).text_color(t.dim).child(lines.length === FEED ? `last ${FEED} events` : `${lines.length} ${lines.length === 1 ? "event" : "events"}`))
       .child(div().text_size(10.5).text_color(t.dim).child(this.sagaOpen ? "fold" : "unfold"));
     return v_flex()
@@ -620,7 +687,7 @@ export default class Watch extends View {
       .text_color(t.solid_foreground)
       .text_size(12)
       .font_semibold();
-    if (this.summoning) return base.opacity(0.5).child("Summoning the hall…");
+    if (this.summoning) return base.opacity(0.5).child("Opening Team Hall…");
     return base
       .hover((s) => s.opacity(0.85))
       .on_click((_e, cx) => {
@@ -629,7 +696,45 @@ export default class Watch extends View {
           cx.notify();
         });
       })
-      .child("Summon the hall");
+      .child("Open / repair Team Hall");
+  }
+
+  fold(t, title, field, content) {
+    return v_flex().flex_none().gap(6)
+      .child(h_flex().id(`fold-${field}`).gap(6).on_click((_e, cx) => { this[field] = !this[field]; cx.notify(); })
+        .child(div().text_color(t.accent).child(this[field] ? "▾" : "▸"))
+        .child(this.heading(t, title)))
+      .when(this[field], (el) => el.child(content));
+  }
+
+  workflowCard(t, s, view) {
+    const pane = attentionPane(this.events, panes(), this.root, shared("halvard.repos") ?? {}, view.actor, s.pending);
+    const alert = view.blocker || s.open > 0;
+    return v_flex().flex_none().gap(6).p(10).rounded(6).bg(t.raised)
+      .child(div().text_size(13).font_semibold().text_color(alert ? t.blocked : t.foreground).child(view.stage))
+      .when(Boolean(view.actor), (el) => el.child(div().text_size(11.5).text_color(t.muted).child(`Responsible: ${view.actor}`)))
+      .when(Boolean(view.blocker), (el) => el.child(div().text_size(12).text_color(t.blocked).child(view.blocker ?? "")))
+      .child(div().id("workflow-next").tooltip(wrapped(view.next)).text_size(12).text_color(t.foreground).child(`Next: ${view.next}`))
+      .when(Boolean(view.command), (el) => el.child(div().id("workflow-command").tooltip(wrapped(view.command ?? "")).text_size(11).text_color(t.muted).child(view.command ?? "")))
+      .child(div().text_size(10.5).text_color(t.dim).child(view.verified ? `Checked ${clock(Date.parse(view.at))} · gate ${view.gate.status} · review ${view.review.status}` : "Historical events · current-tree verification unavailable"))
+      .when(Boolean(pane), (el) => el.child(div().id("focus-responsible").px(8).py(5).rounded(5).bg(t.solid).text_color(t.solid_foreground).text_size(12)
+        .on_click(() => run("pane.focus", { pane })).child("Focus responsible pane")));
+  }
+
+  teamCard(t) {
+    const roles = shared("halvard.roles") ?? {};
+    const repos = shared("halvard.repos") ?? {};
+    const open = panes().filter((p) => Object.hasOwn(repos, p.cwd ?? "") ? repos[p.cwd] === this.root : p.cwd === this.root);
+    const rows = ["lead", "dev", "reviewer", "investigator"].filter((role) => this.team[role]).map((role) => {
+      const p = open.find((pane) => roles[pane.pane] === role);
+      const label = { lead: "Lead · Jarl", dev: "Developer · Smith", reviewer: "Reviewer · Skald", investigator: "Investigator · Seer" }[role];
+      return h_flex().id(`team-${role}`).gap(6).text_size(11.5)
+        .when(Boolean(p), (el) => el.on_click(() => run("pane.focus", { pane: p.pane })))
+        .child(div().flex_1().text_color(t.muted).child(`${label}: ${this.team[role]}`))
+        .child(div().text_color(!p || p.status === "blocked" ? t.blocked : t.foreground).child(p ? p.status ?? "status unknown" : "Missing / unassigned"));
+    });
+    return v_flex().flex_none().gap(6).child(this.heading(t, "TEAM HALL")).children(rows).child(this.button(t))
+      .when(Boolean(this.message), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(this.message ?? "")));
   }
 
   quiet(t, text) {
@@ -646,7 +751,7 @@ export default class Watch extends View {
     this.follow(cx);
     const t = theme();
     if (this.remote) return this.quiet(t, "The watchtower reads this computer's run log; the focused space lives on another machine.");
-    if (!this.root) return this.quiet(t, "Focus a terminal inside a Git repository to watch its Halvard run log.");
+    if (!this.root) return this.quiet(t, this.readError ?? "Focus a terminal inside a Git repository to watch its Halvard run log.");
     const branch = this.branch();
     // Until the focused folder's repository is known, root may be the last one, even on a
     // branch of the same name; its task card and its hall wait.
@@ -654,28 +759,24 @@ export default class Watch extends View {
     // The task file decides the task, so the card and the runes always name the same one.
     const task = settled && this.taskFor === `${this.root}\n${branch}` ? this.task : null;
     const s = this.summary(task?.file.replace(/\.md$/, "") ?? null);
+    const key = `${this.root}\n${branch}`;
+    const stale = this.status?.checkedAt && Date.now() - Date.parse(this.status.checkedAt) > 30000;
+    const status = this.statusFor === key && !stale ? this.status : null;
+    const view = workflowView(this.events, branch, task, status, this.readError || (this.statusFor === key ? this.statusError : null) || (stale ? "The last status check is stale." : null), !settled);
     return v_flex()
-      .id("halvard-watch")
-      .size_full()
-      .overflow_y_scrollbar()
-      .p(14)
-      .gap(14)
-      .bg(t.surface)
-      .child(this.mascot(t, s.mood, s))
-      .child(this.scoreboard(t, s))
-      .child(this.runes(t, s))
-      // A card loaded for another repository or branch waits for its own task.
-      .when(Boolean(task) && !this.sagaOpen, (el) => el.child(this.taskCard(t, s, branch, task)))
-      .when(!this.dir, (el) => el.child(div().text_size(12).text_color(t.dim).child("No run log yet for this repository.")))
-      .when(Boolean(this.dir), (el) => el.child(this.saga(t, s)))
-      .when(settled && Boolean(this.team), (el) =>
-        el.child(
-          v_flex()
-            .gap(6)
-            .child(this.button(t))
-            .when(Boolean(this.message), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(this.message ?? ""))),
-        ),
-      );
+      .id("halvard-watch").size_full().p(12).gap(10).bg(t.surface)
+      .child(h_flex().flex_none().gap(8).items_center()
+        .child(div().text_size(14).font_semibold().text_color(t.accent).child("ᛉ Halvard Watchtower"))
+        .child(div().text_size(10.5).text_color(t.dim).child(s.mood)))
+      .when(Boolean(task), (el) => el.child(this.taskCard(t, s, branch, task)))
+      .child(this.workflowCard(t, s, view))
+      .child(v_flex().flex_1().overflow_y_scrollbar().gap(12)
+        .when(settled && Boolean(this.team), (el) => el.child(this.teamCard(t)))
+        .when(!this.dir, (el) => el.child(div().text_size(12).text_color(t.muted).child("No run log yet. Start a Halvard session in this repository; use doctor --human to check readiness.")))
+        .when(Boolean(this.dir), (el) => el.child(this.saga(t, s)))
+        .child(this.fold(t, "SKILLS / RUNES", "skillsOpen", this.runes(t, s)))
+        .child(this.fold(t, "TODAY’S TOTALS", "statsOpen", this.scoreboard(t, s)))
+        .child(this.fold(t, "THE GUARDIAN", "guardianOpen", this.mascot(t, s.mood, s))));
   }
 
   // Render runs on every focus change and hover; the summary changes only with the events,

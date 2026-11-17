@@ -81,7 +81,7 @@ The Cursor CLI (`cursor-agent`) has no plugin command. Use the install script. I
    Merge these into any settings you already have, and replace `/Users/you` with your home directory. Grant only `workspace`: the rest of `~/.halvard` holds your settings and factory jobs.
 4. Optionally create `~/.halvard/config/personal.json` for personal reviewers and read commands, as described in [configuration](configuration.md).
 
-Start a new session to check the install. A working install shows "Halvard is active" in the startup context.
+Start a new session to check the install. A working install shows "Halvard is active" in the startup context. Use its exact runner path with `doctor --author <harness> --human`, then `status`. This is separate from confirming hook trust and reviewer login. Plugin managers do not necessarily install a `halvard` shell command; use `node <plugin-root>/bin/halvard.ts` for the commands below when needed.
 
 ### Herdr App layout
 
@@ -92,7 +92,7 @@ sh scripts/install-herdr.sh
 herdr-app do layout.switch --name halvard
 ```
 
-The script copies the layout, the theme and the `halvard-watch` and `halvard-session` mods into `$HERDR_APP_HOME` (default `~/.config/herdr-app`) and runs `herdr-app check` on each mod. It stops without copying anything if a file of the same name there differs; `--force` replaces such files. Run it again to update. `ctrl-shift-l` switches back to your previous layout; after switching away, `sh scripts/install-herdr.sh --remove` deletes the files that still match this copy and leaves any you changed. "Summon the hall" appears in a repository with a saved team (`halvard team set`). `herdr-app/RECIPE.md` describes the layout for building it from scratch.
+The script copies the layout, the theme and the `halvard-watch` and `halvard-session` mods into `$HERDR_APP_HOME` (default `~/.config/herdr-app`) and validates both mods in a staging directory before changing installed files. It uses the core installation transaction to roll back reported file replacement failures. It stops without copying anything if a file of the same name there differs; `--force` replaces such files. The installer requires the same Node 22.18+ runtime as Halvard. `halvard-compact` and `halvard-wide` are explicit alternative layouts. Run it again to update. `ctrl-shift-l` switches back to your previous layout; after switching away, `sh scripts/install-herdr.sh --remove` deletes the files that still match this copy and leaves any you changed. "Summon the hall" appears in a repository with a saved team (`halvard team set`). `herdr-app/RECIPE.md` describes the layout for building it from scratch.
 
 ## Update
 

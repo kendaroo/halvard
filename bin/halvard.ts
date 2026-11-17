@@ -4,45 +4,57 @@ import { readFileSync } from 'node:fs';
 import { approveFromTerminal } from '../core/runtime.ts';
 import { runGate } from '../core/workflow/gate.ts';
 
-const help = `halvard commands (<harness> is pi, claude, codex, grok or cursor):
-  install-plan <repo> [--repair]    Preview project installation
-  install <repo> [--repair]         Install repo adapters, preserving settings
-  install-user                    Preview personal installation
-  install-user --repair            Preview same-version content repair
-  install-user --repair --apply    Repair a same-version content mismatch
-  install-user --apply             Apply the personal installation
-  setup <repo>                     Print a read-only setup proposal as JSON
-  setup-apply <repo> <proposal>     Apply a reviewed, current proposal
-  bootstrap <repo>                 Print stack records and repo state as JSON
-  bootstrap-apply <repo> <plan>     Apply a confirmed, current bootstrap plan
+const help = `halvard commands — protected development with independent verification
+<harness>: pi, claude, codex, grok or cursor
+
+Start and inspect
+  doctor [--author <harness>] [--human]  Readiness, CLI discovery and exact runner path
+  status [--json] [--gate-session <key>] Current task, responsible actor, blocker and next action
   task-start <id> <title> --author <harness> [--fix] [--small] [--team]
              [--brief <file>] [--base <ref>] [--plan <file> --approved-by <name>]
-  task-done <task-file> --gate-session <session-key> [--plan <digest>|none]
-                                    Mark done when the session's gate and the review cover this tree
-  task-resume <task-file>           Read portable task and current worktree
+  task-resume <task-file>              Inspect an existing task; preserve dirty work
   task-handoff <task-file> --author <harness>
-  review <task-file> --author <harness> --reviewer claude|codex|grok|cursor|ollama --round <number> --gate-session <session-key>
-  review <task-file> --author <harness> --reviewer <harness> --round <number> --gate-session <session-key> --pane
-                                    Record a team pane's <reviewer>-verdict-round<N>.json
-  doctor [--author <harness>]      Diagnose configuration and install drift
+
+Verify and complete
+  gate <session-key>                   Run the full configured checks
+  review-prepare <task-file> --author <harness> --reviewer <harness>
+             --round <n> --gate-session <key>  Bind a Team pane review before briefing it
+  review <task-file> --author <harness> --reviewer <provider> --round <n>
+             --gate-session <key> [--pane]  Record an independent review
+  task-done <task-file> --gate-session <key> [--plan <digest>|none]
+                                      Status-only completion; shipping still needs approval
+  review-status <task-file>            Read recorded rounds and evidence
+
+Recover and approve
+  review-recover <task-file> [--stopped-reviewer]
+  approve <session-key> <request>       One operation; run only in your own terminal
+  retro-events <task-id>               Read task workflow evidence
+
+Configure
+  setup <repo>                        Read-only configuration proposal
+  setup-apply <repo> <proposal>        Apply a reviewed, current proposal
+  bootstrap <repo>                    Read stack records and repository state
+  bootstrap-apply <repo> <plan>        Apply a confirmed stack plan
+  team show
+  team set --lead <harness> --dev <harness> --reviewer <harness>
+           [--investigator <harness>|none] [--watch on|off] [--nudge on|off]
+           [--approve reads-edits-gate|none]
+  install-plan <repo> [--repair]       Preview project installation
+  install <repo> [--repair]            Preserve settings and install project adapters
+  install-user [--repair] [--apply]    Preview or apply personal installation
+  migrate [--apply]                    Preview or move data; user terminal only
+
+Measure and maintain
   metrics [--mode solo|team|factory] [--since <days>] [--snapshot]
-                                    Print numbers from the run log and the factory; --snapshot also saves them
-  migrate [--apply]                Move data from the earlier folders into ~/.halvard; run it in your own terminal
-  review-recover <task-file>       Recover a stopped review without erasing reports
-  review-recover <task-file> --stopped-reviewer  Attest a stopped reviewer with missing PID
-  review-status <task-file>         Show recorded independent reviews
-  gate <session-key>               Run configured checks for this session
-  approve <session-key> <request>  Approve one guarded operation; run it in your own terminal
-  factory <plan|approve|build|run|status> ...
-                                    Run the software factory; see docs/factory.md
-  history-plan --harness claude,pi,codex|all  Preview history and save a private plan
-  history-digest --harness claude,pi,codex|all  Print compact session digests
-  history-clean <plan-file> --confirm DELETE  Delete reviewed entries, skipping changed ones
-  retro-events <task-id>           Print a task's workspace files and workflow events
-  team show                        Print this repository's Herdr team
-  team set --lead <harness> --dev <harness> --reviewer <harness> [--investigator <harness>|none]
-           [--watch on|off] [--nudge on|off] [--approve reads-edits-gate|none]
-                                    Save the team in .halvard.json
+  history-plan --harness claude,pi,codex|all
+  history-digest --harness claude,pi,codex|all
+  history-clean <plan-file> --confirm DELETE
+
+Factory — user terminal only
+  factory help                         Plan, approve, build, ship, inspect and recover
+
+First task: doctor --human, then use the halvard skill in your agent.
+Solo is the default; Team adds Herdr coordination; Factory needs separate setup.
 `;
 
 const print = (value: unknown) => process.stdout.write(JSON.stringify(value, null, 2) + '\n');
@@ -172,10 +184,21 @@ try {
         break;
       }
       case 'doctor': {
-        const { doctor } = await import('../core/setup/doctor.ts');
+        const { doctor, formatDoctor } = await import('../core/setup/doctor.ts');
         const result = doctor(process.cwd(), flags.author as string);
-        print(result);
+        if (flags.human) process.stdout.write(formatDoctor(result));
+        else print(result);
         if (result.issues.length) process.exitCode = 1;
+        break;
+      }
+      case 'status': {
+        const { workflowStatus, formatStatus } = await import('../core/workflow/inspect.ts');
+        const result = workflowStatus(
+          process.cwd(),
+          typeof flags['gate-session'] === 'string' ? { gateSession: flags['gate-session'] } : {},
+        );
+        if (flags.json) print(result);
+        else process.stdout.write(formatStatus(result));
         break;
       }
       case 'task-start': {
@@ -236,6 +259,18 @@ try {
         });
         print(result);
         if (result.verdict !== 'pass') process.exitCode = 2;
+        break;
+      }
+      case 'review-prepare': {
+        const { preparePaneReview } = await import('../core/workflow/review.ts');
+        print(
+          await preparePaneReview(process.cwd(), positional[0]!, {
+            author: flags.author as string,
+            reviewer: flags.reviewer as string,
+            round: Number(flags.round),
+            gateSession: flags['gate-session'] as string,
+          }),
+        );
         break;
       }
       case 'review-recover': {

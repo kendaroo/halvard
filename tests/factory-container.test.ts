@@ -3,6 +3,7 @@ import './environment.ts';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -20,7 +21,10 @@ import test from 'node:test';
 import { factoryConfig } from '../core/config/factory.ts';
 import { boxCommand } from '../core/factory/container.ts';
 import { factoryCommand } from '../core/factory/command.ts';
-import { jobEvents } from '../core/factory/store.ts';
+import { context as factoryContext } from '../core/factory/context.ts';
+import { holdouts } from '../core/factory/checks.ts';
+import { newJob } from '../core/factory/jobs.ts';
+import { jobEvents, jobFile } from '../core/factory/store.ts';
 import { loadJob } from '../core/factory/store.ts';
 import { pluginRoot } from '../core/shared/plugin.ts';
 import { env, repo, stubs } from './factory-stubs.ts';
@@ -256,12 +260,20 @@ test('serve runs jobs side by side up to its concurrency', async (t) => {
   assert.ok(started < committed, `${started} < ${committed}`);
 });
 
-// Runs a job in real containers. Needs a running Docker daemon and the node:22 image,
+// Runs a job in real containers. Needs a rootful Docker daemon and the node:22 image,
 // which carries Git; set HALVARD_DOCKER_TEST=1 to run it.
 test(
   'a job runs in real Docker containers',
   { skip: process.env.HALVARD_DOCKER_TEST !== '1' },
   async (t) => {
+    const security = spawnSync('docker', ['info', '--format', '{{json .SecurityOptions}}'], {
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+    if (security.stdout.includes('rootless')) {
+      t.skip('private factory mounts need matching host/container UIDs; this daemon remaps them');
+      return;
+    }
     const calls = stubs(t);
     const context = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-factory-image-')));
     t.after(() => rmSync(context, { recursive: true, force: true }));
@@ -281,11 +293,21 @@ test(
     }
     writeFileSync(
       join(context, 'Dockerfile'),
-      'FROM node:22\nCOPY halvard /opt/halvard\nCOPY bin/ /usr/local/bin/\n',
+      'FROM node:22\nCOPY --chmod=755 halvard /opt/halvard\nCOPY --chmod=755 bin/ /usr/local/bin/\n',
     );
-    const built = spawnSync('docker', ['build', '-q', '-t', 'halvard-factory-test', context], {
+    const image = `halvard-factory-test:${basename(context).toLowerCase()}`;
+    const realEnv = { ...process.env, PATH: process.env.PATH!.split(':').slice(1).join(':') };
+    t.after(() => {
+      spawnSync('docker', ['image', 'rm', image], {
+        env: realEnv,
+        stdio: 'ignore',
+        timeout: 15000,
+      });
+    });
+    const built = spawnSync('docker', ['build', '-q', '-t', image, context], {
       encoding: 'utf8',
-      env: { ...process.env, PATH: process.env.PATH!.split(':').slice(1).join(':') },
+      env: realEnv,
+      timeout: 180000,
     });
     assert.equal(built.status, 0, built.stderr);
     // The real docker CLI, not the stub, from here on.
@@ -307,12 +329,41 @@ test(
       HALVARD_HOME: home,
       GIT_CONFIG_GLOBAL: join(elsewhere, 'gitconfig'),
       STUB_AGENT: 'log',
+      OPENAI_API_KEY: 'harmless-model-canary',
+      AUDIT_CANARY: 'harmless-extra-canary',
     });
+    const scenarios = join(context, 'scenarios');
+    mkdirSync(scenarios);
+    writeFileSync(
+      join(scenarios, 'check.cjs'),
+      `
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+assert.equal(process.env.OPENAI_API_KEY, undefined);
+assert.equal(process.env.AUDIT_CANARY, undefined);
+assert.ok(fs.readFileSync('source.txt', 'utf8').includes('implemented'));
+assert.throws(() => fs.writeFileSync('source.txt', 'tampered'), { code: 'EROFS' });
+assert.throws(() => fs.writeFileSync('.git/config', 'tampered'), { code: 'EROFS' });
+`,
+    );
     // The gate runs in the image, so it names the image's node.
     const root = containerRepo(
       t,
-      { runner: '/opt/halvard/bin/halvard.ts', env: ['STUB_AGENT'] },
-      {},
+      {
+        image,
+        runner: '/opt/halvard/bin/halvard.ts',
+        env: ['STUB_AGENT', 'OPENAI_API_KEY', 'AUDIT_CANARY'],
+      },
+      {
+        holdout: [
+          {
+            name: 'sealed',
+            dir: scenarios,
+            command: ['node', join(scenarios, 'check.cjs')],
+            blocking: true,
+          },
+        ],
+      },
       { gate: ['node', '-e', 'process.exit(0)'] },
     );
     await factoryCommand(root, [
@@ -326,12 +377,73 @@ test(
       '--no-push',
     ]);
     const job = loadJob(root, 'real');
-    assert.equal(job.stage, 'committed', JSON.stringify(job.parked));
+    const agentLog = jobFile(root, 'real', 'agent.log');
+    const runnerLog = jobFile(root, 'real', 'runner.log');
+    assert.equal(
+      job.stage,
+      'committed',
+      JSON.stringify(job.parked) +
+        '\n' +
+        [agentLog, runnerLog]
+          .filter(existsSync)
+          .map((file) => readFileSync(file, 'utf8').slice(-5000))
+          .join('\n'),
+    );
     assert.equal(
       readFileSync(join(job.worktree!, 'source.txt'), 'utf8'),
       'original\nimplemented\n',
     );
     assert.equal(existsSync(join(job.worktree!, '.git', 'config')), true);
+    assert.ok(
+      jobEvents(root, 'real').some((event) => event.event === 'holdout' && event.passed === true),
+    );
+  },
+);
+
+test(
+  'real Docker holdouts exclude credentials and mount checkout read-only',
+  { skip: process.env.HALVARD_DOCKER_TEST !== '1' },
+  async (t) => {
+    const scenarios = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-sealed-probe-')));
+    t.after(() => rmSync(scenarios, { recursive: true, force: true }));
+    chmodSync(scenarios, 0o755);
+    const script = join(scenarios, 'check.cjs');
+    writeFileSync(
+      script,
+      `
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+assert.equal(process.env.OPENAI_API_KEY, undefined);
+assert.equal(process.env.AUDIT_CANARY, undefined);
+assert.equal(process.env.GH_TOKEN, undefined);
+assert.equal(fs.readFileSync('source.txt', 'utf8'), 'original\\n');
+assert.throws(() => fs.writeFileSync('source.txt', 'tampered'), { code: 'EROFS' });
+assert.throws(() => fs.writeFileSync('.git/config', 'tampered'), { code: 'EROFS' });
+`,
+    );
+    chmodSync(script, 0o644);
+    env(t, { OPENAI_API_KEY: 'harmless-model-canary', AUDIT_CANARY: 'harmless-extra-canary' });
+    const root = containerRepo(
+      t,
+      { image: 'node:22', env: ['OPENAI_API_KEY', 'AUDIT_CANARY'] },
+      { holdout: [{ name: 'sealed', dir: scenarios, command: ['node', script], blocking: true }] },
+    );
+    // Disposable, credential-free probe files are readable across daemon UID maps.
+    // Production factory directories retain their private ownership and permissions.
+    chmodSync(root, 0o755);
+    chmodSync(join(root, '.git'), 0o755);
+    chmodSync(join(root, '.git/config'), 0o666);
+    chmodSync(join(root, 'source.txt'), 0o666);
+    const ctx = factoryContext(root);
+    const job = newJob(
+      ctx,
+      { id: 'sealed-probe', title: 'Holdout probe', brief: 'No agent run', issue: null },
+      true,
+      false,
+    );
+    const result = await holdouts(ctx, job, root, 'HEAD');
+    assert.equal(result.length, 1);
+    assert.equal(result[0]!.passed, true);
   },
 );
 

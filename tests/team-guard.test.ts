@@ -208,5 +208,60 @@ test('marking a team task done removes its marker', async (t) => {
     '**Status:** done.',
   );
   assert.equal((await write(root, 'claude', task, done)).decision, undefined);
+  assert.ok(teamOnBranch(root, 'feature/finish'));
+  // A failed tool cannot lift role enforcement. Only a successful, exact status edit does.
+  await handle('claude', {
+    cwd: root,
+    session_id: 'claude-session',
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Write',
+    tool_input: { file_path: task, content: done },
+    is_error: true,
+  });
+  assert.ok(teamOnBranch(root, 'feature/finish'));
+  assert.equal((await write(root, 'claude', task, done)).decision, undefined);
+  writeFileSync(join(root, task), done);
+  await handle('claude', {
+    cwd: root,
+    session_id: 'claude-session',
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Write',
+    tool_input: { file_path: task, content: done },
+  });
   assert.equal(teamOnBranch(root, 'feature/finish'), null);
+});
+
+test('an unrelated mutation during a completion tool keeps Team enforcement', async (t) => {
+  const root = fixture(t);
+  const configFile = join(root, '.halvard.json');
+  const config = JSON.parse(readFileSync(configFile, 'utf8'));
+  config.workflow.requireReview = false;
+  writeFileSync(configFile, JSON.stringify(config));
+  execFileSync(
+    'git',
+    ['-c', 'user.name=F', '-c', 'user.email=f@example.invalid', 'commit', '-qam', 'configure'],
+    { cwd: root },
+  );
+  const task = startTask(root, {
+    id: 'changed',
+    title: 'Concurrent change',
+    author: 'codex',
+    team: true,
+  });
+  await runGate(root, sessionKey(root, 'claude', 'claude-session'));
+  const done = readFileSync(join(root, task.task), 'utf8').replace(
+    '**Status:** open.',
+    '**Status:** done.',
+  );
+  assert.equal((await write(root, 'claude', task.task, done)).decision, undefined);
+  writeFileSync(join(root, task.task), done);
+  writeFileSync(join(root, 'unexpected.txt'), 'unverified change');
+  await handle('claude', {
+    cwd: root,
+    session_id: 'claude-session',
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Write',
+    tool_input: { file_path: task.task, content: done },
+  });
+  assert.ok(teamOnBranch(root, task.branch));
 });

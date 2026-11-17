@@ -41,7 +41,11 @@ export async function readTask(root, branch) {
   if (before && before.names.join("\n") === names.join("\n") && names.length) {
     task = await read(names[0]);
     if (task) found = 0;
-    else if (before.found > 0) [found, task] = [before.found, before.task];
+    else if (before.found > 0) {
+      task = await read(names[before.found]);
+      if (task) found = before.found;
+      else start = 1;
+    }
     // The newest file no longer names the branch: an older task may now be the newest.
     else start = before.found === 0 ? 1 : names.length;
   }

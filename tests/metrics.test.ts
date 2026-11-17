@@ -84,7 +84,7 @@ test('a repository with no logs gives empty numbers', (t) => {
   const result = runMetrics(repo(t));
   assert.deepEqual(result.tasks, { started: 0, done: 0, byMode: {} });
   assert.equal(result.gate!.firstPassRate, null);
-  assert.deepEqual(result.guard, { denials: [], asks: [], hookErrors: 0 });
+  assert.deepEqual(result.guard, { pending: [], denials: [], asks: [], hookErrors: 0 });
 });
 
 test('factory mode reads no run log and creates no factory folder', (t) => {

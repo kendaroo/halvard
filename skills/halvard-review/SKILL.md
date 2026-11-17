@@ -21,6 +21,10 @@ Assess findings against actual code. A passing round 1 supplies the completion r
 
 If the user explicitly authorizes further review, record an exact-task reviewExceptions entry in protected project configuration, including maxRound and the authorization reason. Run the next numbered round; preserve prior reports. Never clear review slots by editing private state.
 
+For a Team pane, run `review-prepare` with the task, author, reviewer, round and developer gate session before the reviewer reads. The reviewer copies the request ID and tree digest into its verdict as `request` and `tree`. Record with `review --pane` only after that review. A stale request or legacy verdict cannot be refreshed by rerunning checks; prepare and review again. Headless reviews do not need this extra handoff.
+
+Use `status --gate-session <key>` to inspect current actor, blocker, next action and receipt freshness. Historical green events alone never establish readiness.
+
 Use `review-status <task-file>` to retrieve reports, kept outside the source tree. Each recorded round also writes `<reviewer>-review-round<N>.md` into the task workspace for the team to read. Unavailable reviewers, timeouts, malformed output or source changes grant no receipt. Models and reviewer choices remain configuration. Different harnesses can still use the same model family; report the actual configured model and do not claim cross-model review without evidence.
 
 The passing recorded review, from round 1 or a re-review after fixes, and session gate must both match the current tree before done. Tree changes invalidate the receipt. Snapshot-only reviewers cannot inspect files absent from the supplied evidence; report missing acceptance evidence instead of assuming it.

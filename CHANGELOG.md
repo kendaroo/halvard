@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Deny terminal-only command bypasses and direct authority-state/workspace forgery; require approval for additional Git/GitHub shipping and protected-ref updates.
+- Bind Team pane verdicts to prepared task/tree/gate requests; reject stale and legacy verdicts.
+- Protect package-manager gate definitions and explicit indirect gate inputs.
+- Share ownership-safe lock recovery, seal holdout environments and observe late reverts.
+- Count pending approvals by lifecycle and record completion only after successful edits.
+- Add human/JSON workflow status, readiness explanations and stage-aware factory recovery.
+- Put tasks and next actions first in Herdr, with compact/wide layouts and missing-pane repair.
+- Validate staged Herdr installations and roll back replacement failures.
+
 ## 0.0.1
 
 First release: one workflow engine with three modes (solo, team, factory) and native adapters for five harnesses (Pi, Claude Code, Codex, Grok Build, Cursor CLI). It adds portable task records, a configurable gate, and independent review by a different harness.

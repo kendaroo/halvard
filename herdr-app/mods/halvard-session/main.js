@@ -9,7 +9,8 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { panes, props, run, shared, theme } from "herdr";
 
-const ROLE = { lead: "jarl", dev: "smith", reviewer: "skald", investigator: "seer" };
+const ROLE = { lead: "lead", dev: "dev", reviewer: "reviewer", investigator: "investigator" };
+const LORE = { lead: "Jarl", dev: "Smith", reviewer: "Skald", investigator: "Seer" };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -63,6 +64,7 @@ export default class Session extends View {
   button(t, id, name, command, args) {
     return div()
       .id(id)
+      .tooltip(`${name.replaceAll("-", " ")} · also available in the command palette`)
       .p(3)
       .rounded(4)
       .text_color(t.dim)
@@ -85,6 +87,11 @@ export default class Session extends View {
     const name = ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || "shell";
     const pic = icon(p.program, 14, t.dim);
     const v = verdicts(p);
+    const evidence = [
+      v?.gate ? `Last gate: ${v.gate.passed ? "passed" : "failed"} ${clock(v.gate.at)}` : "No gate recorded",
+      v?.review ? `Last review: ${v.review.verdict} ${clock(v.review.at)}${v.review.round ? `, round ${v.review.round}` : ""}` : "No review recorded",
+      "Historical results; use Halvard status for current-tree verification.",
+    ].join("\n");
     return h_flex()
       .id(`halvard-head-${pane}`)
       .size_full()
@@ -100,28 +107,16 @@ export default class Session extends View {
         cx.notify();
       })
       .on_click(() => run("pane.focus", { pane }))
-      .when(Boolean(role), (el) => el.child(this.chip(t, (role ?? "").toUpperCase(), t.accent)))
+      .when(Boolean(role), (el) => el.child(div().id(`role-${pane}`).tooltip(LORE[role] ?? role).child(this.chip(t, (role ?? "").toUpperCase(), t.accent))))
       .when(Boolean(pic), (el) => el.child(pic))
-      .child(div().flex_none().truncate().max_w(200).font_medium().text_color(t.foreground).child(name))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(p.branch ?? ""))
-      .when(Boolean(v?.gate), (el) =>
-        // The time tells an old pass from a fresh one: the log does not see later edits.
-        el.child(this.chip(t, `gate ${v.gate.passed ? "held" : "fell"} ${clock(v.gate.at)}`, v.gate.passed ? t.done : t.blocked)),
-      )
-      .when(Boolean(v?.review), (el) =>
-        el.child(
-          this.chip(
-            t,
-            `${v.review.verdict === "pass" ? "review passed" : "review blocked"}${v.review.round ? ` r${v.review.round}` : ""}`,
-            v.review.verdict === "pass" ? t.done : t.blocked,
-          ),
-        ),
-      )
-      .when(p.status === "working", (el) =>
-        el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)),
-      )
+      .child(div().flex_none().truncate().max_w(100).font_medium().text_color(t.foreground).child(name))
       .when(p.status === "blocked", (el) => el.child(this.chip(t, "Needs you", t.blocked)))
+      .when(p.status === "working", (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(p.status === "done", (el) => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
+      .child(div().id(`branch-${pane}`).tooltip(p.branch ?? "No branch").flex_1().min_w(0).truncate().text_color(t.dim).child(p.branch ?? ""))
+      .when(Boolean(v?.gate || v?.review), (el) => el.child(div().id(`evidence-${pane}`).tooltip(evidence)
+        .child(this.chip(t, `Last ${v?.gate ? `G${v.gate.passed ? "✓" : "×"}` : "G—"} ${v?.review ? `R${v.review.verdict === "pass" ? "✓" : "×"}` : "R—"}`,
+          v?.gate?.passed === false || v?.review?.verdict === "blocked" ? t.blocked : t.muted))))
       .when(this.hovered, (el) =>
         el
           .child(this.button(t, `hh-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))

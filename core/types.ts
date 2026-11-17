@@ -1,5 +1,6 @@
 // Shared contracts. Boundary assertions accompany the existing runtime checks.
-export const HARNESSES = ['pi', 'claude', 'codex', 'grok', 'cursor'] as const;
+import { HARNESSES } from './config/contracts.js';
+export { HARNESSES } from './config/contracts.js';
 export type Harness = (typeof HARNESSES)[number];
 
 export type Reviewer = 'claude' | 'codex' | 'grok' | 'cursor' | 'ollama';
@@ -58,6 +59,8 @@ export interface ProjectConfig {
   taskFiles: string[];
   doneMarker: string;
   gate: string[] | string[][] | null;
+  // Repository-relative files/patterns that define indirect gate checks.
+  gateInputs: string[];
   review: string[] | null;
   skillRoots: string[];
   requiredSkills: string[];
@@ -207,6 +210,7 @@ export interface FileChange {
   path: string;
   before: string;
   after: string | null;
+  opaque?: boolean;
 }
 
 export type Action =
@@ -288,6 +292,19 @@ export interface RunningReview {
   startedAt: string;
 }
 
+export interface PaneReviewRequest {
+  id: string;
+  task: string;
+  cycle: string;
+  author: string;
+  reviewer: string;
+  round: number;
+  tree: string;
+  gateSession: string;
+  gateAt: string;
+  at: string;
+}
+
 export interface Receipt {
   tree: string;
   base?: string;
@@ -339,10 +356,14 @@ export interface WorkflowState {
   // even when other calls arrive in between.
   skillCalls?: string[];
   gate: string | null;
+  gateOwner?: { run: string; pid: number; at: string } | null;
   first?: ReviewRecord;
   second?: ReviewRecord;
   extraReviews?: ReviewRecord[];
   running?: RunningReview | null;
+  paneRequest?: PaneReviewRequest | null;
+  completion?: { tree: string; verifiedTree: string; gateSession: string; at: string };
+  completionEdit?: { op: string; task: string; expectedTree: string; verifiedTree: string } | null;
   history?: { event: string; run: RunningReview; at: string }[];
   additionalReviewAuthorization?: unknown;
 }

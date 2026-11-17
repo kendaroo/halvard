@@ -66,7 +66,17 @@ for (const harness of ['pi', 'claude', 'codex']) {
   test(`${harness}: a real gate unlocks the done marker only on its own tree`, async (t) => {
     const root = fixture(t);
     const key = sessionKey(root, harness, 'test-session');
-    const [tool, input] = writeInput(harness, 'docs/tasks/new.md', '**Status:** done.');
+    writeFileSync(join(root, 'docs/tasks/new.md'), '**Status:** open.\n');
+    const [tool, input] =
+      harness === 'codex'
+        ? ([
+            'apply_patch',
+            {
+              command:
+                '*** Begin Patch\n*** Update File: docs/tasks/new.md\n@@\n-**Status:** open.\n+**Status:** done.\n*** End Patch',
+            },
+          ] as [string, ToolInput])
+        : writeInput(harness, 'docs/tasks/new.md', '**Status:** done.\n');
     assert.equal((await call(root, harness, 'PreToolUse', tool, input)).decision, 'deny');
     await runGate(root, key);
     assert.equal((await call(root, harness, 'PreToolUse', tool, input)).decision, undefined);

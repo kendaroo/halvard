@@ -25,8 +25,14 @@ const commandSpecs: Record<string, { count: number; options?: string[]; required
     required: ['author', 'reviewer', 'round', 'gate-session'],
   },
   'review-status': { count: 1 },
+  'review-prepare': {
+    count: 1,
+    options: ['author', 'reviewer', 'round', 'gate-session'],
+    required: ['author', 'reviewer', 'round', 'gate-session'],
+  },
   'review-recover': { count: 1, options: ['stopped-reviewer'] },
-  doctor: { count: 0, options: ['author'] },
+  doctor: { count: 0, options: ['author', 'human'] },
+  status: { count: 0, options: ['json', 'gate-session'] },
   migrate: { count: 0, options: ['apply'] },
   metrics: { count: 0, options: ['mode', 'since', 'snapshot'] },
   gate: { count: 1 },
@@ -50,6 +56,8 @@ const booleans = new Set([
   'repair',
   'stopped-reviewer',
   'pane',
+  'json',
+  'human',
 ]);
 
 export function options(args: string[], allowed: string[] = []) {

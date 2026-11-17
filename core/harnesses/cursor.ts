@@ -61,7 +61,13 @@ function cursorOutput(event: string | undefined, result: HookResult): NativeHook
     const reason = result.request
       ? `${result.reason}\nTo approve this one operation, run this in the repository from your own terminal: node ${quote(resolve(pluginRoot, 'bin/halvard.ts'))} approve ${result.session} ${result.request}\nThen ask the agent to retry it.`
       : result.reason;
-    return { permission: 'deny' as const, user_message: reason, agent_message: reason };
+    return {
+      permission: 'deny' as const,
+      user_message: reason,
+      agent_message: result.request
+        ? `${result.reason}\nThe user must approve this operation in their own terminal. Wait for their answer, then retry the exact operation.`
+        : result.reason,
+    };
   }
   // A prompt hook that answers without continue could hold the prompt back.
   if (event === 'UserPromptSubmit') return { continue: true };

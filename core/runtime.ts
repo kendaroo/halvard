@@ -17,7 +17,15 @@ import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { currentBranch, findRoot, inside, loadProject, matches, projectPath } from './project.ts';
 import { startupContext } from './context.ts';
-import { commands, rootGit, shellKind, shippingKind } from './guard/shell.ts';
+import {
+  commands,
+  protectedRefChange,
+  rootGit,
+  shellKind,
+  shellWriteTargets,
+  shippingKind,
+  terminalOnlyCommand,
+} from './guard/shell.ts';
 import {
   GRANT_TTL,
   REQUEST_TTL,
@@ -29,20 +37,20 @@ import {
   recordOutcome,
   short,
 } from './approval.ts';
-import { loadedSkills, normalize } from './guard/tools.ts';
+import { halvardDataPath, loadedSkills, normalize } from './guard/tools.ts';
 import { HOOK_BUDGET, digest, fingerprint, sessionKey, withState } from './state.ts';
 import { hasReview } from './workflow/review.ts';
 import { evaluatePolicy } from './guard/policy.ts';
 import { parseCommand } from './cli.ts';
 import { planIntact, readTask } from './workflow/tasks.ts';
-import { clearTeamMarker, hasTeamTasks, teamOnBranch } from './events.ts';
+import { hasTeamTasks, teamOnBranch } from './events.ts';
 import { assignment, providers } from './config/reviewers.ts';
-import { workspaceRoot } from './config/paths.ts';
+import { projectHoldsData, workspaceRoot } from './config/paths.ts';
 import { logEvent } from './workflow/log.ts';
 import { packageDigest } from './install/package.ts';
 import { claimsDone, completionStatus } from './workflow/status.ts';
-import { PLAN_CHANGED } from './workflow/complete.ts';
-import { protectedPatterns } from './guard/protected.ts';
+import { PLAN_CHANGED, recordCompletion } from './workflow/complete.ts';
+import { protectedChanges } from './guard/protected.ts';
 import { pluginRoot, quote } from './shared/plugin.ts';
 
 const runnerPath = () => resolve(pluginRoot, 'bin/halvard.ts');
@@ -101,20 +109,6 @@ function runnerCall(action: Action, root: string) {
   }
 }
 
-// A runner or installed halvard command followed by a command only the user runs, in any
-// segment of the command: factory drives unattended runs and migrate moves Halvard's data.
-const TERMINAL_ONLY = ['factory', 'migrate'];
-function terminalCall(command: string) {
-  const parts = commands(command);
-  if (!parts) return /halvard(?:\.ts)?['"]?\s+(?:factory|migrate)\b/.test(command);
-  return parts.some((words) =>
-    words.some(
-      (word, i) =>
-        /(?:^|\/)halvard(?:\.ts)?$/.test(word) && TERMINAL_ONLY.includes(words[i + 1] ?? ''),
-    ),
-  );
-}
-
 function isGate(call: ParsedCommand | null, key: string) {
   return call?.verb === 'gate' && call.positional[0] === key;
 }
@@ -160,6 +154,7 @@ function isReview(
 }
 
 const READ_VERBS = [
+  'status',
   'task-resume',
   'review-status',
   'doctor',
@@ -286,6 +281,7 @@ export async function handle(harness: string | undefined, raw: unknown): Promise
         ...(kind === 'session'
           ? { repoLevel: true, terminal: process.env.HC_TERMINAL_ID || null }
           : {}),
+        ...(kind === 'session' ? { runner: runnerPath() } : {}),
         ...(kind === 'deny' || kind === 'ask'
           ? {
               tool: payload.tool_name ?? null,
@@ -421,6 +417,29 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
   // The gate receipt names a tree fingerprint, so completion needs no per-command invalidation.
   if (event === 'PostToolUse') {
     await hostAllowed(project, harness, key, payload);
+    const completion =
+      action.kind === 'files'
+        ? await withState(root, key, (state) => {
+            if (state.completionEdit?.op !== digest([payload.tool_name, payload.tool_input]))
+              return null;
+            const pending = state.completionEdit;
+            state.completionEdit = null;
+            return !payload.is_error && !payload.outcome_unknown ? pending : null;
+          })
+        : null;
+    if (completion) {
+      const final = fingerprint(root, undefined, deadline);
+      if (final === completion.expectedTree) {
+        await recordCompletion(
+          project,
+          completion.task,
+          key,
+          completion.verifiedTree,
+          final,
+          harness,
+        );
+      }
+    }
     const notes = [];
     if (!payload.is_error) {
       for (const module of modules) {
@@ -433,16 +452,49 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
     return notes.length ? { context: notes.join('\n') } : {};
   }
 
-  // Approval belongs to the user; an agent must not approve its own request.
-  if (
-    action.kind === 'shell' &&
-    (call?.verb === 'approve' ||
-      /halvard(?:\.ts)?['"]?\s+approve\s+[a-f0-9]{64}\b/.test(action.command))
-  ) {
+  const shellText =
+    action.kind === 'shell'
+      ? action.command
+      : payload.tool_name === 'write_stdin'
+        ? String((payload.tool_input as ToolInput | undefined)?.chars ?? '')
+        : null;
+  const terminalOnly =
+    call?.verb === 'approve' ? 'approve' : shellText ? terminalOnlyCommand(shellText) : null;
+  // The same authority check covers fresh shells, nested cwd and interactive input.
+  if (terminalOnly) {
     return {
       decision: 'deny',
-      reason: 'Only the user approves workflow requests. Ask the user to run the approve command.',
+      reason:
+        terminalOnly === 'approve'
+          ? 'Only the user approves workflow requests. Ask the user to run the approve command.'
+          : 'Factory and migrate commands run only from your own terminal, never from an agent session.',
     };
+  }
+  if (shellText) {
+    for (const write of shellWriteTargets(
+      shellText,
+      root,
+      action.kind === 'shell' ? action.cwd : payload.cwd,
+    )) {
+      const data =
+        (!inside(root, write.path) || projectHoldsData(root)) && halvardDataPath(root, write.path);
+      if (data)
+        return {
+          decision: 'deny',
+          reason: `${data} is Halvard's own data, including workflow authority state. Only the user and Halvard's runner may write it.`,
+        };
+      const workspace = workspaceRoot();
+      if (
+        !write.directory &&
+        inside(existsSync(workspace) ? realpathSync(workspace) : workspace, write.path) &&
+        !basename(write.path).startsWith(`${harness}-`)
+      ) {
+        return {
+          decision: 'deny',
+          reason: `${basename(write.path)} is not yours. Each workspace file has one writer, named by its prefix; use a ${harness}- file.`,
+        };
+      }
+    }
   }
   // The approval dialog server and the approval module answer requests; Codex starts the
   // server for the user, and an agent that ran either could answer its own request.
@@ -460,16 +512,6 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
         "Only Codex starts Halvard's approval dialog server, for the user. Call the halvard_request_approval tool instead.",
     };
   }
-  // The factory runner approves plans, runs reviews and ships, and migrate moves Halvard's
-  // data; an agent never drives either.
-  if (action.kind === 'shell' && terminalCall(action.command)) {
-    return {
-      decision: 'deny',
-      reason:
-        'Factory and migrate commands run only from your own terminal, never from an agent session.',
-    };
-  }
-
   if (action.kind === 'shell' && !gate && strandedGate(action.command)) {
     return {
       decision: 'deny',
@@ -515,13 +557,21 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
     const shellParts = action.kind === 'shell' ? commands(action.command) : null;
     // git branch -d refuses a branch that is not merged, so cleanup after a merge ships too.
     const approvedShipping =
-      shellParts?.length === 1 &&
-      shellParts[0]![0] === 'git' &&
-      (['merge', 'push'].includes(shellParts[0]![1]!) ||
-        (shellParts[0]!.length >= 4 &&
-          shellParts[0]![1] === 'branch' &&
-          shellParts[0]![2] === '-d' &&
-          shellParts[0]!.slice(3).every((name) => /^[A-Za-z0-9][\w./-]*$/.test(name))));
+      Boolean(
+        shellText &&
+        protectedRefChange(
+          shellText,
+          config.protectedBranches,
+          action.kind === 'shell' ? action.cwd : payload.cwd,
+        ),
+      ) ||
+      (shellParts?.length === 1 &&
+        shellParts[0]![0] === 'git' &&
+        (['merge', 'push'].includes(shellParts[0]![1]!) ||
+          (shellParts[0]!.length >= 4 &&
+            shellParts[0]![1] === 'branch' &&
+            shellParts[0]![2] === '-d' &&
+            shellParts[0]!.slice(3).every((name) => /^[A-Za-z0-9][\w./-]*$/.test(name)))));
     // Codex can type a command into a shell it already started.
     const typed =
       payload.tool_name === 'write_stdin'
@@ -568,7 +618,7 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
     ) {
       return { decision: 'deny', reason: PLAN_CHANGED };
     }
-    if (done && config.workflow.requireReview && action.kind === 'files') {
+    if (done && action.kind === 'files') {
       if (action.files.length !== 1) {
         return {
           decision: 'deny',
@@ -587,7 +637,7 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
               'Update task notes before final verification. The completion edit may change only task status.',
           };
         }
-        if (!(await hasReview(project, file.path, getTree()))) {
+        if (config.workflow.requireReview && !(await hasReview(project, file.path, getTree()))) {
           return {
             decision: 'deny',
             reason: 'Get a passing independent review on this tree before marking done.',
@@ -605,8 +655,7 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
       }
     }
     const reason =
-      action.kind === 'files' &&
-      action.files.some((file) => matches(file.path, protectedPatterns(project)))
+      action.kind === 'files' && protectedChanges(project, action.files)
         ? 'This edit changes Git metadata, harness settings, or the workflow configuration and checks.'
         : call?.verb === 'history-clean'
           ? 'This deletes harness session history. Review the plan before approving.'
@@ -619,21 +668,19 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
                 ? `${UNCERTAIN_SHIPPING}\n${shipping.why} Review the exact command before approving.`
                 : undefined;
     if (!reason) {
-      if (done && event === 'PreToolUse') {
-        // A branch can hold several tasks; the edit names the one marked done.
-        const file = action.kind === 'files' ? action.files[0]?.path : undefined;
-        logEvent(project, 'task-done', {
-          harness,
-          session: key,
-          ...(file ? { task: basename(file, '.md') } : {}),
-        });
-        // A done team task needs no guard, and a branch made later by hand under the same
-        // name must not inherit its team.
-        if (file) {
-          try {
-            clearTeamMarker(root, basename(file, '.md'));
-          } catch {}
-        }
+      if (done && action.kind === 'files') {
+        const file = action.files[0]!;
+        state.completionEdit = {
+          op: digest([payload.tool_name, payload.tool_input]),
+          task: file.path,
+          verifiedTree: getTree(),
+          expectedTree: fingerprint(
+            root,
+            undefined,
+            deadline,
+            new Map([[resolve(root, file.path), file.after!]]),
+          ),
+        };
       }
       return {};
     }
@@ -709,6 +756,8 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
     };
     ASKS.set(asked, {
       request: logId(current.id),
+      issuedAt: current.at,
+      expiresAt: current.at + REQUEST_TTL,
       op: logId(op),
       ...(current.id === pending?.id ? { repeat: true } : {}),
       ...(refreshed ? { refreshed: true } : {}),

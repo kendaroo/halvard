@@ -421,3 +421,15 @@ Not drawn, because they run only when you install or maintain Halvard: installat
 ## Keeping it current
 
 Update the diagram and the table in the same change when you add, remove or rename a container or component, or change how two of them talk. A new file inside an existing component needs only a table entry.
+
+## Workflow-first inspection and bound pane reviews
+
+`core/workflow/inspect.ts` powers read-only human/JSON status. It reads private state without creating or locking files, distinguishes current and stale receipts, checks live process ownership and reports actor, blocker, next action and evidence paths. `doctor --human` adds readiness and executable discovery while explicitly leaving native trust/authentication unverified.
+
+A Team pane review is prepared before the reviewer reads. `preparePaneReview` stores task/review-cycle/round/author/reviewer/tree/gate identity in private state and publishes its request in the task workspace. The verdict echoes request ID and tree; recording checks the entire binding. Output cannot overwrite trusted review-record metadata. Successful status-only completion records the resulting tree after the tool succeeds, then removes Team enforcement and logs completion. A failed tool does neither.
+
+`core/shared/lock.ts` owns lock acquisition, serialized stale-owner recovery and ownership-bound release for workflow state and factory. `core/config/contracts.js` and `core/shared/requests.js` are data-only modules shared verbatim with the Herdr mod, with declarations for TypeScript and parity tests. There is no build step.
+
+The lock owner hard link remains until release to prevent inode reuse from making an obsolete release token match a replacement. A crashed owner can leave a private `.owner` file; a crash during reclamation can leave a `.reclaim` guard and waiters fail closed. Remove leftover recovery artifacts only after confirming every relevant runner has stopped.
+
+The Watchtower keeps operational context outside scrolling details, invokes the installed session runner's status interface and labels historical header verdicts. `halvard-compact` and `halvard-wide` are explicit layouts. The Herdr installer stages and validates the asset set before using `core/install/transaction.ts`; it does not switch layouts. Native behavior is covered by the release checklist, not inferred from the structural SVG or mocked rendering tests.

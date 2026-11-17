@@ -3,7 +3,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync,
   existsSync,
-  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -16,10 +15,10 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { git } from './project.ts';
-import { personalRoot } from './config/paths.ts';
+import { personalRoot, stateRoot } from './config/paths.ts';
+import { tryFileLock } from './shared/lock.ts';
 
 export const digest = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -44,10 +43,36 @@ export function privateDirectory(path: string) {
   return path;
 }
 
-const stateBase = () => privateDirectory(join(tmpdir(), `halvard-${process.getuid?.() ?? 'user'}`));
+const stateBase = () => privateDirectory(stateRoot());
 
 export function stateDirectory(root: string) {
   return privateDirectory(join(stateBase(), digest(root)));
+}
+
+// Inspection never creates state, acquires a lock or rewrites a receipt.
+export function readState(root: string, key: string): WorkflowState | null {
+  if (!/^[a-f0-9]{64}$/.test(key)) throw new Error('invalid state key');
+  const base = stateRoot();
+  const directory = join(base, digest(root));
+  for (const path of [base, directory]) {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (
+      !stat.isDirectory() ||
+      (process.getuid && stat.uid !== process.getuid()) ||
+      stat.mode & 0o077
+    ) {
+      throw new Error('unsafe workflow state directory');
+    }
+  }
+  const file = join(directory, `${key}.json`);
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return null;
+  if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error('invalid workflow state file');
+  const state = JSON.parse(readFileSync(file, 'utf8')) as WorkflowState | null;
+  if (!state || !Number.isSafeInteger(state.revision) || state.revision < 0)
+    throw new Error('corrupt workflow state');
+  return state;
 }
 
 // The repository and session whose state holds this pending request. The id is a digest
@@ -88,52 +113,6 @@ export function findPendingRequest(
   return null;
 }
 
-// Legacy directory locks have no owner record and are never reclaimed.
-function lockOwner(lock: string) {
-  try {
-    const pid = Number(readFileSync(lock, 'utf8'));
-    return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
-  } catch (err) {
-    if (['ENOENT', 'EISDIR'].includes((err as NodeJS.ErrnoException).code as string)) return null;
-    throw err;
-  }
-}
-
-function running(pid: number) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
-// A hook killed by its harness timeout leaves its lock behind. Reclaim it only
-// when the recorded owner no longer exists; gate and review runs are tracked
-// in state, not by this lock. Only the holder of the reclaim guard removes a
-// stale lock, and nothing else removes a dead owner's lock, so the lock it
-// checked is the lock it removes. A reclaimer that dies here leaves the guard
-// behind and waiters fail closed, as they did before reclamation existed.
-function reclaim(lock: string) {
-  const owner = lockOwner(lock);
-  if (!owner || running(owner)) return false;
-  const guard = `${lock}.reclaim`;
-  try {
-    mkdirSync(guard, { mode: 0o700 });
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
-    throw err;
-  }
-  try {
-    const current = lockOwner(lock);
-    if (!current || running(current)) return false;
-    rmSync(lock);
-    return true;
-  } finally {
-    rmSync(guard, { recursive: true });
-  }
-}
-
 export async function withState<T>(
   root: string,
   key: string,
@@ -143,26 +122,13 @@ export async function withState<T>(
   const dir = stateDirectory(root);
   const lock = join(dir, `${key}.lock`);
   const file = join(dir, `${key}.json`);
-  // Link a file that already holds the owner's PID, so a lock never exists without one.
-  const owner = join(dir, `${key}.${randomUUID()}.owner`);
-  writeFileSync(owner, String(process.pid), { mode: 0o600, flag: 'wx' });
-  let locked = false;
-  try {
-    for (let attempt = 0; attempt < 100; attempt++) {
-      try {
-        linkSync(owner, lock);
-        locked = true;
-        break;
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-        if (reclaim(lock)) continue;
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-    }
-  } finally {
-    rmSync(owner);
+  let unlock: (() => void) | null = null;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    unlock = tryFileLock(lock);
+    if (unlock) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  if (!locked) {
+  if (!unlock) {
     throw new Error(
       'workflow state is busy; retry (remove a stale lock only after its owner stops)',
     );
@@ -190,7 +156,7 @@ export async function withState<T>(
     renameSync(temp, file);
     return result;
   } finally {
-    rmSync(lock);
+    unlock();
   }
 }
 
@@ -207,6 +173,7 @@ export function fingerprint(
   root: string,
   ancestors: Set<string> = new Set(),
   deadline = Infinity,
+  overrides?: ReadonlyMap<string, string>,
 ): string {
   root = realpathSync(root);
   if (ancestors.has(root)) throw new Error('recursive submodule path');
@@ -264,7 +231,7 @@ export function fingerprint(
         add('uninitialized gitlink');
         continue;
       }
-      add(fingerprint(file, visited, deadline));
+      add(fingerprint(file, visited, deadline, overrides));
       continue;
     }
     if (stat.isDirectory() && existsSync(join(file, '.git'))) {
@@ -277,7 +244,7 @@ export function fingerprint(
         valid = false;
       }
       if (valid) {
-        add(fingerprint(file, visited, deadline));
+        add(fingerprint(file, visited, deadline, overrides));
       } else {
         add('unreadable nested repository');
       }
@@ -288,6 +255,12 @@ export function fingerprint(
       continue;
     }
     const fileHash = createHash('sha256');
+    const override = overrides?.get(file);
+    if (override !== undefined) {
+      fileHash.update(override);
+      add(fileHash.digest('hex'));
+      continue;
+    }
     const fd = openSync(file, 'r');
     try {
       let n;

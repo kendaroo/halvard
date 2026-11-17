@@ -33,6 +33,7 @@ function setup(
   if (home) mkdirSync(app);
   const bin = join(dir, 'bin');
   mkdirSync(bin);
+  symlinkSync(process.execPath, join(bin, 'node'));
   const log = join(dir, 'calls.log');
   writeFileSync(log, '');
   if (herdr) {
@@ -48,18 +49,23 @@ function setup(
     });
     return { ...result, calls: readFileSync(log, 'utf8').split('\n').filter(Boolean) };
   };
-  return { dir, app, run };
+  return { dir, app, bin, run };
 }
 
 const installed = [
   'layouts/halvard.json',
   'layouts/halvard.svg',
+  'layouts/halvard-compact.json',
+  'layouts/halvard-wide.json',
   'themes/halvard.json',
   'mods/halvard-watch/main.js',
   'mods/halvard-watch/log.js',
   'mods/halvard-watch/task.js',
   'mods/halvard-watch/summon.js',
   'mods/halvard-watch/rules.js',
+  'mods/halvard-watch/contracts.js',
+  'mods/halvard-watch/requests.js',
+  'mods/halvard-watch/workflow.js',
   'mods/halvard-watch/mod.json',
   'mods/halvard-session/main.js',
   'mods/halvard-session/mod.json',
@@ -74,11 +80,13 @@ test('install-herdr copies the layout, theme and mods and checks each mod', { sk
   }
   assert.equal(existsSync(join(app, 'RECIPE.md')), false);
   assert.equal(existsSync(join(app, 'preview.png')), false);
-  assert.deepEqual(result.calls, [
-    `herdr-app check ${app}/mods/halvard-watch`,
-    `herdr-app check ${app}/mods/halvard-session`,
-  ]);
-  assert.match(result.stdout, /Copied 11 of 11 files/);
+  assert.equal(result.calls.length, 2);
+  assert.match(result.calls[0]!, /\.halvard\.next-[^/]+\/mods\/halvard-watch$/);
+  assert.match(result.calls[1]!, /\.halvard\.next-[^/]+\/mods\/halvard-session$/);
+  assert.match(
+    result.stdout,
+    new RegExp(`Copied ${installed.length} of ${installed.length} files`),
+  );
   assert.match(result.stdout, /layout\.switch --name halvard/);
 });
 
@@ -87,7 +95,7 @@ test('install-herdr run again copies nothing that is already the same', { skip }
   assert.equal(run().status, 0);
   const again = run();
   assert.equal(again.status, 0, again.stderr);
-  assert.match(again.stdout, /Copied 0 of 11 files/);
+  assert.match(again.stdout, new RegExp(`Copied 0 of ${installed.length} files`));
 });
 
 test(
@@ -167,7 +175,10 @@ test('install-herdr takes a home with a trailing slash or a relative path', { sk
     const result = run();
     assert.equal(result.status, 0, `${homeValue(app)}: ${result.stderr}`);
     assert.equal(existsSync(join(app, 'layouts/halvard.json')), true);
-    assert.match(result.stdout, /Copied 11 of 11 files/);
+    assert.match(
+      result.stdout,
+      new RegExp(`Copied ${installed.length} of ${installed.length} files`),
+    );
   }
 });
 
@@ -201,7 +212,10 @@ test('install-herdr --remove deletes only the files that match this copy', { ski
   writeFileSync(join(app, 'mods/halvard-session/notes.txt'), 'theirs\n');
   const removed = run('--remove');
   assert.equal(removed.status, 0, removed.stderr);
-  assert.match(removed.stdout, /Removed 10 of 11 files/);
+  assert.match(
+    removed.stdout,
+    new RegExp(`Removed ${installed.length - 1} of ${installed.length} files`),
+  );
   assert.match(removed.stderr, /themes\/halvard\.json/);
   assert.equal(readFileSync(join(app, 'themes/halvard.json'), 'utf8'), '{"changed":"by hand"}\n');
   assert.equal(existsSync(join(app, 'layouts/halvard.json')), false);
@@ -222,4 +236,20 @@ test('install-herdr --remove never follows a link', { skip }, (t) => {
   const result = run('--remove');
   assert.equal(result.status, 0, result.stderr);
   assert.equal(existsSync(join(outside, 'halvard.json')), true);
+});
+
+test('Herdr validation failure preserves the complete previous installation', { skip }, (t) => {
+  const { app, bin, run } = setup(t);
+  assert.equal(run().status, 0);
+  const old = '{"user":"previous theme"}\n';
+  writeFileSync(join(app, 'themes/halvard.json'), old);
+  writeFileSync(join(bin, 'herdr-app'), '#!/bin/sh\necho invalid >&2\nexit 1\n');
+  const result = run('--force');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /validation failed before installation/);
+  assert.equal(readFileSync(join(app, 'themes/halvard.json'), 'utf8'), old);
+  assert.equal(
+    readFileSync(join(app, 'layouts/halvard.json'), 'utf8'),
+    readFileSync(join(source, 'layouts/halvard.json'), 'utf8'),
+  );
 });

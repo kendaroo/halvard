@@ -51,6 +51,7 @@ export async function runGate(cwd: string, key: string) {
   const revision = await withState(root, key, (state) => {
     invalidate(state);
     state.gate = run;
+    state.gateOwner = { run, pid: process.pid, at: new Date().toISOString() };
     return state.revision;
   });
   // The full output goes to the log; the agent gets one line per step and the failing tail.
@@ -58,6 +59,7 @@ export async function runGate(cwd: string, key: string) {
   // link is never written through.
   const log = join(directory, `gate-${key.slice(0, 12)}-${run.slice(0, 8)}.log`);
   const fd = openSync(log, 'wx', 0o600);
+  logEvent(project, 'gate-start', { session: key, run, log });
   const deadline = Date.now() + GATE_TIMEOUT;
   const lines: string[] = [];
   let failed: { label: string; offset: number } | null = null;
@@ -104,9 +106,14 @@ export async function runGate(cwd: string, key: string) {
   process.stdout.write(summary.join('\n') + '\n');
   const after = fingerprint(root);
   const passed = await withState(root, key, (state) => {
+    const overlapped = state.revision !== revision || state.gate !== run;
+    if (state.gate === run) {
+      state.gate = null;
+      state.gateOwner = null;
+    }
     if (failed) return 'checks failed or timed out';
     if (before !== after) return 'source tree changed during checks';
-    if (state.revision !== revision || state.gate !== run) {
+    if (overlapped) {
       return 'overlapped a guarded mutation or unclassified tool';
     }
     state.pass = { tree: after, command: config.gate!, at: new Date().toISOString() };
@@ -115,6 +122,9 @@ export async function runGate(cwd: string, key: string) {
   });
   logEvent(project, 'gate', {
     session: key,
+    run,
+    log,
+    tree: passed === true ? after : null,
     passed: passed === true,
     reason: passed === true ? null : passed,
     step: failed?.label ?? null,

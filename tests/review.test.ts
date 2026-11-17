@@ -25,6 +25,7 @@ import { flowConfig, personalSettings } from '../core/config/workflow.ts';
 import { handoffTask, readTask, taskWorkspace } from '../core/workflow/tasks.ts';
 import {
   parseVerdict,
+  preparePaneReview,
   runReview as rawReview,
   reviewSnapshot,
   hasReview,
@@ -213,9 +214,17 @@ test('a re-review must use the reviewer of the preceding round', async (t) => {
   const paneTask = start(paneRoot);
   const paneSession = sessionKey(paneRoot, 'codex', 'review-test');
   await runGate(paneRoot, paneSession);
+  const request = await preparePaneReview(paneRoot, paneTask.task, {
+    author: 'codex',
+    reviewer: 'pi',
+    round: 1,
+    gateSession: paneSession,
+  });
   writeFileSync(
     join(paneTask.workspace, 'pi-verdict-round1.json'),
     JSON.stringify({
+      request: request.id,
+      tree: request.tree,
       verdict: 'blocked',
       standards: 'Checked project rules and concrete source.',
       spec: 'Checked the stated acceptance criteria.',
@@ -282,6 +291,12 @@ test('a pane review records only the independent reviewer own verdict file', asy
   for (const reviewer of ['codex', 'ollama']) {
     await assert.rejects(review(reviewer), /is not independent of author codex/);
   }
+  const request = await preparePaneReview(root, task.task, {
+    author: 'codex',
+    reviewer: 'pi',
+    round: 1,
+    gateSession,
+  });
   await assert.rejects(review('pi'), /pane reviewer has not written/);
   const verdict = join(task.workspace, 'pi-verdict-round1.json');
   const elsewhere = join(root, 'elsewhere.json');
@@ -291,6 +306,8 @@ test('a pane review records only the independent reviewer own verdict file', asy
   writeFileSync(
     verdict,
     JSON.stringify({
+      request: request.id,
+      tree: request.tree,
       verdict: 'pass',
       standards: 'Checked project rules and concrete source.',
       spec: 'Checked the stated acceptance criteria.',
@@ -873,5 +890,53 @@ test('additional rounds require an exact-task exception and retain preceding rep
   assert.throws(
     () => flowConfig({ reviewExceptions: { '../escape': { maxRound: 3, reason: 'x' } } }),
     /exception/,
+  );
+});
+
+test('pane review rejects stale trees, stale gates and legacy verdicts before completion', async (t) => {
+  const root = fixture(t);
+  const task = start(root);
+  const gateSession = sessionKey(root, 'codex', 'pane-freshness');
+  const options = { author: 'codex', reviewer: 'pi', round: 1, gateSession };
+  await runGate(root, gateSession);
+  const request = await preparePaneReview(root, task.task, options);
+  const verdict = {
+    verdict: 'pass',
+    standards: 'Checked original tree.',
+    spec: 'Original acceptance.',
+    findings: [],
+  };
+  const file = join(task.workspace, 'pi-verdict-round1.json');
+  writeFileSync(file, JSON.stringify(verdict));
+  await assert.rejects(rawReview(root, task.task, { ...options, pane: true }), /does not match/);
+  writeFileSync(file, JSON.stringify({ ...verdict, request: request.id, tree: request.tree }));
+  writeFileSync(join(root, 'source.txt'), 'change after reviewer finished');
+  await runGate(root, gateSession);
+  await assert.rejects(rawReview(root, task.task, { ...options, pane: true }), /missing or stale/);
+  const replacement = await preparePaneReview(root, task.task, options);
+  assert.notEqual(replacement.id, request.id);
+  await assert.rejects(rawReview(root, task.task, { ...options, pane: true }), /does not match/);
+  assert.equal(await hasReview(loadProject(root), task.task, fingerprint(root)), false);
+  writeFileSync(
+    file,
+    JSON.stringify({ ...verdict, request: replacement.id, tree: replacement.tree }),
+  );
+  assert.equal((await rawReview(root, task.task, { ...options, pane: true })).verdict, 'pass');
+});
+
+test('review output cannot overwrite trusted record metadata', () => {
+  assert.deepEqual(
+    parseVerdict(
+      JSON.stringify({
+        verdict: 'pass',
+        standards: 'Checked',
+        spec: 'Checked',
+        findings: [],
+        tree: 'forged',
+        author: 'forged',
+        round: 99,
+      }),
+    ),
+    { verdict: 'pass', standards: 'Checked', spec: 'Checked', findings: [] },
   );
 });

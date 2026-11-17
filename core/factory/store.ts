@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { basename, join } from 'node:path';
 import { privateDirectory } from '../state.ts';
+import { lockOwner, processAlive, tryFileLock } from '../shared/lock.ts';
 import { factoryHome, makeDataDir } from '../config/paths.ts';
 
 export type FactoryStage =
@@ -251,15 +252,6 @@ export function jobEvents(root: string, id: string): JobEvent[] {
     });
 }
 
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-};
-
 // The job whose runner is alive, if any. Commands that approve or start work refuse while
 // one runs, so an agent inside a run cannot approve or launch another job.
 export function activeRun(root: string) {
@@ -268,7 +260,8 @@ export function activeRun(root: string) {
     const lock = join(dir, name, 'runner.lock');
     if (!existsSync(lock)) continue;
     const pid = Number(readFileSync(lock, 'utf8'));
-    if (Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid && alive(pid)) return name;
+    if (Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid && processAlive(pid))
+      return name;
   }
   return null;
 }
@@ -285,20 +278,14 @@ export const lockServe = (root: string) =>
 export function lockHolder(path: string) {
   if (!existsSync(path)) return null;
   const pid = Number(readFileSync(path, 'utf8'));
-  return Number.isSafeInteger(pid) && pid > 0 && alive(pid) ? pid : null;
+  return Number.isSafeInteger(pid) && pid > 0 && processAlive(pid) ? pid : null;
 }
 
 function lockFile(lock: string, what: string) {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
-      return () => rmSync(lock, { force: true });
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      const pid = Number(readFileSync(lock, 'utf8'));
-      if (alive(pid)) throw new Error(`${what} is already running in process ${pid}`);
-      rmSync(lock, { force: true });
-    }
-  }
-  throw new Error(`cannot lock ${what}`);
+  const unlock = tryFileLock(lock);
+  if (unlock) return unlock;
+  const owner = lockOwner(lock);
+  throw new Error(
+    `${what} is already running or recovery is busy${owner ? ` in process ${owner}` : ''}; retry after its owner stops`,
+  );
 }
