@@ -28,6 +28,8 @@ for (const harness of ['pi', 'claude', 'codex', 'grok', 'cursor']) {
     for (const command of [
       `node '${runner}' approve "${key}" "${id}"`,
       `halvard approve '${key}' '${id}'`,
+      `node ${dirname(runner)}/hal*.ts approve ${key} ${id}`,
+      `ln -sf '${runner}' /tmp/halvard-probe-alias.ts && node /tmp/halvard-probe-alias.ts approve ${key} ${id}`,
       `node ${runner} approve $(printf ${key}) ${id}`,
       `K=${key}; node ${runner} approve $K ${id}`,
       `F=factory; node ${runner} $F approve job1`,
@@ -102,6 +104,9 @@ test('private authority files reject file tools, patches, redirects and common w
         `printf '%s' '${content}' > '${target}'`,
         `printf x>'${target}'`,
         `printf x 1>'${target}'`,
+        `printf '%s' '${content}' | dd of='${target}' status=none`,
+        `perl -pi -e 's/null/null/' '${target}'`,
+        `awk 'BEGIN {print "x" > "${target}"}'`,
         `cd '${dirname(target)}'; printf x>${target.split('/').at(-1)}`,
         `printf x | tee -a '${target}'`,
         `cp source.txt '${target}'`,
@@ -333,4 +338,60 @@ test('Cursor gives the terminal approval command only to the user', async (t) =>
   const output = driver('cursor')!.hooks!.output('PreToolUse', result);
   assert.match(output.user_message!, /node .*halvard.ts.* approve /);
   assert.doesNotMatch(output.agent_message!, / approve [a-f0-9]{64}/);
+});
+
+test('opaque reads and repository paths are not mistaken for terminal-only calls', async (t) => {
+  const root = fixture(t);
+  for (const command of [
+    'ls $HOME/.halvard/factory/jobs',
+    'tail -n 50 $HOME/.halvard/factory/jobs/$JOB/log',
+    'grep -rn "$PATTERN" /home/example/halvard/core/factory',
+    'echo "$x" > notes.md && git diff -- docs/halvard-factory.md',
+  ]) {
+    assert.equal(
+      (await call(root, 'claude', 'PreToolUse', 'Bash', { command })).decision,
+      undefined,
+      command,
+    );
+  }
+  for (const command of [
+    'F=factory; node ' + runner + ' $F approve job1',
+    'M=migrate; node ' + runner + ' $M --apply',
+  ]) {
+    assert.equal(
+      (await call(root, 'claude', 'PreToolUse', 'Bash', { command })).decision,
+      'deny',
+      command,
+    );
+  }
+});
+
+test('another session cannot execute an approval identity through an aliased runner', async (t) => {
+  const root = fixture(t);
+  const ask = await call(root, 'claude', 'PreToolUse', 'Bash', { command: 'git push' });
+  const command = `node ${dirname(runner)}/hal*.ts approve ${ask.session} ${ask.request}`;
+  assert.equal((await call(root, 'codex', 'PreToolUse', 'Bash', { command })).decision, 'deny');
+  assert.equal(
+    (await call(root, 'codex', 'PreToolUse', 'write_stdin', { session_id: 1, chars: command }))
+      .decision,
+    'deny',
+  );
+  assert.equal(
+    (await call(root, 'claude', 'PreToolUse', 'Bash', { command: `printf '%s' '${ask.request}'` }))
+      .decision,
+    undefined,
+  );
+  assert.equal(
+    (
+      await call(root, 'claude', 'PreToolUse', 'write_stdin', {
+        session_id: 1,
+        chars: `printf '%s' '${ask.request}'`,
+      })
+    ).decision,
+    undefined,
+  );
+  assert.equal(
+    (await call(root, 'claude', 'PreToolUse', 'Bash', { command: 'git push' })).decision,
+    'ask',
+  );
 });

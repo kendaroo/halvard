@@ -80,10 +80,11 @@ export function readState(root: string, key: string): WorkflowState | null {
 export function findPendingRequest(
   id: string,
   recent = 15 * 60 * 1000,
+  root?: string,
 ): { root: string; key: string } | null {
   if (!/^[a-f0-9]{64}$/.test(id)) return null;
   const base = stateBase();
-  for (const folder of readdirSync(base)) {
+  for (const folder of root ? [digest(root)] : readdirSync(base)) {
     if (!/^[a-f0-9]{64}$/.test(folder)) continue;
     let files: string[];
     try {

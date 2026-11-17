@@ -2,7 +2,7 @@ import type { ReadCommand } from '../types.ts';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { projectHoldsData, protectedRoots, workspaceRoot } from '../config/paths.ts';
+import { projectHoldsData, protectedRoots, stateRoot, workspaceRoot } from '../config/paths.ts';
 import { git as readGit, inside, outsideProject, physicalPath } from '../project.ts';
 
 export type ShellKind = 'read' | 'outside' | 'branch' | 'opaque' | 'mutation';
@@ -519,9 +519,20 @@ export function terminalOnlyCommand(text: string, depth = 0): string | null {
   if (depth > 8) return 'terminal-only operation';
   const parsed = parse(text);
   if (!parsed) {
-    return /\bhalvard(?:\.ts)?\b/i.test(text)
-      ? (text.match(/\b(approve|factory|migrate)\b/)?.[1] ?? null)
-      : null;
+    for (const segment of words(text)) {
+      if (isRead(segment)) continue;
+      const command = runs(segment);
+      const name = base(command[0] ?? '').toLowerCase();
+      const index = command.findIndex((word) => /^halvard(?:\.ts)?$/i.test(base(word)));
+      if (index < 0 || (index > 0 && !INTERPRETERS.has(name) && !SHELLS.has(name))) continue;
+      const verb = command[index + 1];
+      if (verb && ['approve', 'factory', 'migrate'].includes(verb)) return verb;
+      // An actual runner invocation with a computed verb remains ambiguous;
+      // a path merely containing "halvard/factory" is not an invocation.
+      if (!verb || text.includes('$' + verb) || text.includes('`' + verb))
+        return 'terminal-only operation';
+    }
+    return null;
   }
   for (const segment of parsed.segments) {
     if (isRead(segment)) continue;
@@ -542,6 +553,33 @@ export function terminalOnlyCommand(text: string, depth = 0): string | null {
     if (command.some((word) => /\bapproveFromTerminal\s*\(/.test(word))) return 'approve';
   }
   return null;
+}
+
+// Also inspect dequoted words so adjacent quoted string fragments cannot hide
+// a literal request identity or authority-store path.
+export function shellContains(text: string, value: string) {
+  return (
+    text.includes(value) ||
+    (parse(text)?.segments ?? []).some((segment) => segment.some((word) => word.includes(value)))
+  );
+}
+
+// Authority references in non-read commands are unsafe even when the program
+// is not a known writer (dd, perl, awk, aliases, or newly installed tools).
+export function shellReferencesState(text: string, cwd: string) {
+  const root = stateRoot(),
+    real = existsSync(root) ? realpathSync(root) : root;
+  if ([root, real].some((path) => shellContains(text, path))) return true;
+  const candidates = [
+    ...(parse(text)?.segments ?? words(text)).flat(),
+    ...[...text.matchAll(/(['"])((?:\/|\.\.\/|\.\/|~\/)[^'"\n]+)\1/g)].map((match) => match[2]!),
+  ];
+  for (const word of candidates) {
+    const path = word.includes('=') ? word.slice(word.indexOf('=') + 1) : word;
+    if (!path || path.startsWith('-') || path.length > 4096 || /[;$`'"\n{}()]/.test(path)) continue;
+    if (inside(real, physicalPath(resolve(cwd, expandHome(path))))) return true;
+  }
+  return false;
 }
 
 export interface ShellWrite {

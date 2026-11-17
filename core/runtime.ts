@@ -21,6 +21,8 @@ import {
   commands,
   protectedRefChange,
   rootGit,
+  shellContains,
+  shellReferencesState,
   shellKind,
   shellWriteTargets,
   shippingKind,
@@ -38,7 +40,14 @@ import {
   short,
 } from './approval.ts';
 import { halvardDataPath, loadedSkills, normalize } from './guard/tools.ts';
-import { HOOK_BUDGET, digest, fingerprint, sessionKey, withState } from './state.ts';
+import {
+  HOOK_BUDGET,
+  digest,
+  findPendingRequest,
+  fingerprint,
+  sessionKey,
+  withState,
+} from './state.ts';
 import { hasReview } from './workflow/review.ts';
 import { evaluatePolicy } from './guard/policy.ts';
 import { parseCommand } from './cli.ts';
@@ -54,6 +63,17 @@ import { protectedChanges } from './guard/protected.ts';
 import { pluginRoot, quote } from './shared/plugin.ts';
 
 const runnerPath = () => resolve(pluginRoot, 'bin/halvard.ts');
+
+// JSON object ordering is not part of a host tool's identity. Keep the complete
+// input binding while allowing equivalent payloads serialized in another order.
+function completionOperation(payload: HookPayload) {
+  const input = JSON.stringify(payload.tool_input, (_key, value: unknown) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+      : value,
+  );
+  return digest([payload.tool_name, input]);
+}
 
 export function gateCommand(key: string) {
   return `node ${quote(runnerPath())} gate ${key}`;
@@ -420,8 +440,7 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
     const completion =
       action.kind === 'files'
         ? await withState(root, key, (state) => {
-            if (state.completionEdit?.op !== digest([payload.tool_name, payload.tool_input]))
-              return null;
+            if (state.completionEdit?.op !== completionOperation(payload)) return null;
             const pending = state.completionEdit;
             state.completionEdit = null;
             return !payload.is_error && !payload.outcome_unknown ? pending : null;
@@ -460,6 +479,16 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
         : null;
   const terminalOnly =
     call?.verb === 'approve' ? 'approve' : shellText ? terminalOnlyCommand(shellText) : null;
+  const shellRead = Boolean(
+    shellText &&
+    (runner === 'read' ||
+      shellKind(
+        shellText,
+        config.readCommands,
+        root,
+        action.kind === 'shell' ? action.cwd : payload.cwd,
+      ) === 'read'),
+  );
   // The same authority check covers fresh shells, nested cwd and interactive input.
   if (terminalOnly) {
     return {
@@ -471,6 +500,16 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
     };
   }
   if (shellText) {
+    if (
+      !shellRead &&
+      shellReferencesState(shellText, action.kind === 'shell' ? action.cwd : payload.cwd)
+    ) {
+      return {
+        decision: 'deny',
+        reason:
+          'Only the user and Halvard’s runner may write workflow authority state; use a plain read command to inspect it.',
+      };
+    }
     for (const write of shellWriteTargets(
       shellText,
       root,
@@ -553,6 +592,20 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
       };
     }
     const read = kind === 'read' || kind === 'outside';
+    if (shellText && !shellRead) {
+      const own = isPending(state.pending) && shellContains(shellText, state.pending.id);
+      const another =
+        !own &&
+        [...new Set(shellText.match(/[a-f0-9]{64}/g) ?? [])].some((id) =>
+          findPendingRequest(id, REQUEST_TTL, root),
+        );
+      if (own || another)
+        return {
+          decision: 'deny',
+          reason:
+            'Only the user approves workflow requests. A request identity cannot be passed to executable shell text or terminal input.',
+        };
+    }
     const branch = currentBranch(root);
     const shellParts = action.kind === 'shell' ? commands(action.command) : null;
     // git branch -d refuses a branch that is not merged, so cleanup after a merge ships too.
@@ -671,7 +724,7 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
       if (done && action.kind === 'files') {
         const file = action.files[0]!;
         state.completionEdit = {
-          op: digest([payload.tool_name, payload.tool_input]),
+          op: completionOperation(payload),
           task: file.path,
           verifiedTree: getTree(),
           expectedTree: fingerprint(
