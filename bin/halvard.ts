@@ -27,7 +27,8 @@ Verify and complete
 
 Recover and approve
   review-recover <task-file> [--stopped-reviewer]
-  approve <session-key> <request>       One operation; run only in your own terminal
+  approve <session-key> <request> [--session-push]  One operation or scoped session pushes; user terminal only
+  suggest-reads                       Propose readCommands from logged denials; never applies them
   retro-events <task-id>               Read task workflow evidence
 
 Configure
@@ -90,9 +91,19 @@ try {
         break;
       case 'approve':
         process.stdout.write(
-          (await approveFromTerminal(process.cwd(), positional[0]!, positional[1]!)) + '\n',
+          (await approveFromTerminal(
+            process.cwd(),
+            positional[0]!,
+            positional[1]!,
+            Boolean(flags['session-push']),
+          )) + '\n',
         );
         break;
+      case 'suggest-reads': {
+        const { suggestReads } = await import('../core/workflow/suggest-reads.ts');
+        print(suggestReads(process.cwd()));
+        break;
+      }
       case 'team': {
         const { setTeam, showTeam } = await import('../core/workflow/team.ts');
         if (positional[0] === 'show') print(showTeam(process.cwd()));

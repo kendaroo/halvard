@@ -32,8 +32,20 @@ export default function workflow(pi: ExtensionAPI) {
     tool_input: event.input,
     is_error: event.isError,
   });
+  let startedSession: string | undefined;
+  pi.on('session_start', async () => {
+    startedSession = undefined;
+  });
+  pi.on('session_shutdown', async (_event, ctx) => {
+    await handle('pi', payload(ctx, {}, 'SessionEnd'));
+  });
   pi.on('before_agent_start', async (_event, ctx) => {
-    const result = await handle('pi', payload(ctx, {}, 'SessionStart'));
+    const id = ctx.sessionManager.getSessionId();
+    const result = await handle(
+      'pi',
+      payload(ctx, {}, id === startedSession ? 'SessionContext' : 'SessionStart'),
+    );
+    startedSession = id;
     if (!result.context) return;
     return {
       message: {

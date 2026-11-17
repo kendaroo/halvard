@@ -15,7 +15,7 @@ import { fixture } from './hook-fixture.ts';
 import { manifestChecksChanged, protectedChange } from '../core/guard/protected.ts';
 import { loadProject } from '../core/project.ts';
 
-test('opaque edits and linked workspace manifests cannot bypass check protection', async (t) => {
+test('implicit workspace manifest protection no longer prompts for ordinary development', async (t) => {
   const root = fixture(t, { gate: ['npm', 'test'] });
   const manifest = JSON.stringify({ scripts: { test: 'false' } });
   writeFileSync(join(root, 'definitions.json'), manifest);
@@ -35,11 +35,11 @@ test('opaque edits and linked workspace manifests cannot bypass check protection
       tool_name: tool,
       tool_input: input,
     });
-    assert.equal(result.decision, 'ask');
+    assert.equal(result.decision, undefined);
   }
 });
 
-test('npm gate definitions require approval and factory rejects their modification', async (t) => {
+test('implicit npm gate definitions remain editable in hooks and factory', async (t) => {
   stubs(t);
   const root = repo(t, { gate: ['npm', 'test'] });
   const manifest = (code: number) =>
@@ -64,9 +64,9 @@ test('npm gate definitions require approval and factory rejects their modificati
     tool_name: 'Write',
     tool_input: { file_path: 'package.json', content: manifest(0) },
   });
-  assert.equal(result.decision, 'ask');
+  assert.equal(result.decision, undefined);
   writeFileSync(join(run.worktree, 'package.json'), manifest(0));
-  assert.throws(() => checkTampering(ctx, job, run), /changed package.json/);
+  assert.doesNotThrow(() => checkTampering(ctx, job, run));
 });
 
 test('shell-dispatched manifests and explicit indirect gate inputs remain protected', async (t) => {
@@ -83,7 +83,7 @@ test('shell-dispatched manifests and explicit indirect gate inputs remain protec
       tool_name: 'Write',
       tool_input: { file_path: path, content: 'changed' },
     });
-    assert.equal(result.decision, 'ask');
+    assert.equal(result.decision, 'gateInputs' in config ? 'ask' : undefined);
   }
 });
 

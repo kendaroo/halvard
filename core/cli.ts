@@ -33,10 +33,11 @@ const commandSpecs: Record<string, { count: number; options?: string[]; required
   'review-recover': { count: 1, options: ['stopped-reviewer'] },
   doctor: { count: 0, options: ['author', 'human'] },
   status: { count: 0, options: ['json', 'gate-session'] },
+  'suggest-reads': { count: 0 },
   migrate: { count: 0, options: ['apply'] },
   metrics: { count: 0, options: ['mode', 'since', 'snapshot'] },
   gate: { count: 1 },
-  approve: { count: 2 },
+  approve: { count: 2, options: ['session-push'] },
   team: {
     count: 1,
     options: ['lead', 'dev', 'reviewer', 'investigator', 'approve', 'watch', 'nudge'],
@@ -58,6 +59,7 @@ const booleans = new Set([
   'pane',
   'json',
   'human',
+  'session-push',
 ]);
 
 export function options(args: string[], allowed: string[] = []) {

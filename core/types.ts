@@ -55,6 +55,7 @@ export interface StackStamp {
 
 export interface ProjectConfig {
   version?: number;
+  autonomy?: 'standard' | 'free';
   protectedBranches: string[];
   taskFiles: string[];
   doneMarker: string;
@@ -327,6 +328,7 @@ export interface PendingRequest {
   issue: number;
   root: string;
   summary: string;
+  push?: { branch: string; remote: string; url: string };
   // The host's id for the tool call that was asked, for correlating its outcome.
   call?: string | null;
   // The host's permission mode when the operation last asked; the user can change it mid-session.
@@ -349,6 +351,8 @@ export interface WorkflowState {
   pending: PendingRequest | null;
   // A grant for the pending request. Older state files hold a bare id, which grants nothing.
   approved: Grant | string | null;
+  sessionPush?: { branch: string; remote: string; url: string } | null;
+  sessionEnded?: boolean;
   // The tool call that spent the last approval. Grok can run several Halvard entries
   // for one call; the others see the same call and do not ask again.
   consumed?: { id: string; call: string } | null;

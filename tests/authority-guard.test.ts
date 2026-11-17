@@ -220,26 +220,15 @@ test('shell workspace writes enforce one writer and preserve own-file work', asy
   );
 });
 
-test('Git and GitHub shipping, aliases and protected ref destinations require approval', async (t) => {
+test('remote shipping and explicit protected ref destinations require approval', async (t) => {
   const root = fixture(t, { protectedBranches: ['main', 'release/stable'] });
   execFileSync('git', ['config', 'alias.ci', 'commit'], { cwd: root });
   for (const command of [
     'gh pr merge 1 --squash',
-    'gh pr create --fill',
     'gh --repo o/r pr merge 1',
     'gh api repos/o/r/pulls/1/merge --method PUT',
     'gh api graphql -f query="mutation { mergePullRequest(input: {}) { clientMutationId } }"',
-    'gh integrate 1',
-    'git cherry-pick HEAD~1',
-    'git revert --no-edit HEAD',
-    'git am patch.mbox',
-    'git pull --ff-only',
-    'git rebase main',
-    'git commit-tree HEAD^{tree} -m x',
     'git send-email patch.mbox',
-    'git -c alias.ci=commit ci -m x',
-    'git -calias.p=push p origin x',
-    'git ci -m x',
     'Git commit -m x',
     'git branch -f main HEAD',
     'git branch -M main',
@@ -291,11 +280,11 @@ test('Git and GitHub shipping, aliases and protected ref destinations require ap
   execFileSync('git', ['config', 'remote.local.fetch', 'HEAD:refs/heads/main'], { cwd: root });
   assert.equal(
     (await call(root, 'claude', 'PreToolUse', 'Bash', { command: 'git fetch local' })).decision,
-    'ask',
+    undefined,
   );
   assert.equal(
     (await call(root, 'claude', 'PreToolUse', 'Bash', { command: 'git fetch --all' })).decision,
-    'ask',
+    undefined,
   );
   assert.equal(
     (
@@ -303,7 +292,7 @@ test('Git and GitHub shipping, aliases and protected ref destinations require ap
         command: 'git fetch --multiple origin local',
       })
     ).decision,
-    'ask',
+    undefined,
   );
   assert.equal(
     (

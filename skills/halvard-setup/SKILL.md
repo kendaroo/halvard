@@ -15,6 +15,6 @@ Adapted from Pstack create-verification-skill repo observation and Matt Pocock p
 
 ## Readiness and placement
 
-Review indirect check definitions with the user: `gateInputs` lists repository-relative paths/patterns, and package-manager manifests are protected automatically. Do not weaken check definitions merely to make the gate pass. Choose Solo, Team or Factory explicitly when setting up the repository. For Team, include the saved roles and monitor scope in the reviewed configuration.
+Review indirect check definitions with the user: `gateInputs` lists repository-relative paths/patterns, and package-manager manifests are editable unless the owner explicitly includes them. Do not weaken check definitions merely to make the gate pass. Choose Solo, Team or Factory explicitly when setting up the repository. For Team, include the saved roles and monitor scope in the reviewed configuration.
 
 Show the setup branch and configuration placement before applying. Preserve dirty work; obtain separate approval for committing and merging setup into the intended base before a clean task starts. Never create an automatic commit or widen sandbox grants. Finish with the exact installed runner path, `doctor --author <harness> --human` and `status`. Native hook trust, actual sandbox grants and provider authentication remain checks for the client/user.

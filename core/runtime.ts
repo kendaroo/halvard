@@ -15,7 +15,15 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { currentBranch, findRoot, inside, loadProject, matches, projectPath } from './project.ts';
+import {
+  currentBranch,
+  findRoot,
+  inside,
+  loadProject,
+  matches,
+  projectAtRoot,
+  projectPath,
+} from './project.ts';
 import { startupContext } from './context.ts';
 import {
   commands,
@@ -61,6 +69,8 @@ import { claimsDone, completionStatus } from './workflow/status.ts';
 import { PLAN_CHANGED, recordCompletion } from './workflow/complete.ts';
 import { protectedChanges } from './guard/protected.ts';
 import { pluginRoot, quote } from './shared/plugin.ts';
+import { pushScope } from './push.ts';
+import { readSuggestion } from './workflow/suggest-reads.ts';
 
 const runnerPath = () => resolve(pluginRoot, 'bin/halvard.ts');
 
@@ -175,6 +185,7 @@ function isReview(
 
 const READ_VERBS = [
   'status',
+  'suggest-reads',
   'task-resume',
   'review-status',
   'doctor',
@@ -218,7 +229,12 @@ async function extensions(project: Project) {
 const UNCERTAIN_SHIPPING =
   'Halvard cannot tell whether this command commits, merges, pushes or publishes.';
 
-export async function approveFromTerminal(cwd: string, key: string, id: string) {
+export async function approveFromTerminal(
+  cwd: string,
+  key: string,
+  id: string,
+  sessionPush = false,
+) {
   // The guard denies an agent's approve command; a headless reviewer never approves.
   if (process.env.HALVARD_REVIEW === '1') {
     throw new Error('approve runs only in your own terminal');
@@ -226,7 +242,15 @@ export async function approveFromTerminal(cwd: string, key: string, id: string) 
   if (!/^[a-f0-9]{64}$/.test(key) || !/^[a-f0-9]{64}$/.test(id)) {
     throw new Error('approve needs a session key and a request id');
   }
-  const { outcome, message } = await approve(loadProject(cwd), null, key, id, 'terminal');
+  const { outcome, message } = await approve(
+    loadProject(cwd),
+    null,
+    key,
+    id,
+    'terminal',
+    undefined,
+    sessionPush,
+  );
   if (outcome !== 'approved') throw new Error(message);
   return message;
 }
@@ -263,14 +287,17 @@ const ASKS = new WeakMap<HookResult, Record<string, unknown>>();
 export async function handle(harness: string | undefined, raw: unknown): Promise<HookResult> {
   const payload = raw as HookPayload;
   let result: HookResult;
+  let resolvedProject: Project | undefined;
   try {
-    result = await decide(harness, raw);
+    result = await decide(harness, raw, (project) => {
+      resolvedProject = project;
+    });
   } catch (err) {
     // A hook error blocks the tool like a denial. The message can hold paths or command
     // text, so the log keeps only that it happened.
     if (payload?.hook_event_name === 'PreToolUse') {
       try {
-        const project = loadProject(payload.cwd);
+        const project = resolvedProject ?? loadProject(payload.cwd);
         logEvent(project, 'deny', {
           harness: harness ?? null,
           session: sessionKey(project.root, harness!, payload.session_id),
@@ -282,6 +309,16 @@ export async function handle(harness: string | undefined, raw: unknown): Promise
     throw err;
   }
   const event = payload.hook_event_name;
+  if (
+    result.decision === 'deny' &&
+    result.reason &&
+    (EXTENSION_DENIALS.has(result) ||
+      !/\b(?:run|use|ask|retry|create|check|send|exit|update|mark|finish|report|wait|write|call)\b/i.test(
+        result.reason,
+      ))
+  ) {
+    result.reason += `\nNext: run node ${quote(runnerPath())} doctor --author ${harness} --human and follow its readiness guidance.`;
+  }
   // Approval outcomes are logged where they are decided, with their request.
   const kind =
     event === 'SessionStart'
@@ -291,7 +328,7 @@ export async function handle(harness: string | undefined, raw: unknown): Promise
         : null;
   if (kind) {
     try {
-      const project = loadProject(payload.cwd);
+      const project = resolvedProject ?? loadProject(payload.cwd);
       const session = sessionKey(project.root, harness!, payload.session_id);
       logEvent(project, kind, {
         harness: harness!,
@@ -309,6 +346,21 @@ export async function handle(harness: string | undefined, raw: unknown): Promise
                 ? 'workflow extension'
                 : (result.reason ?? '').split('\n')[0],
               ...(ASKS.get(result) ?? {}),
+              ...(['bash', 'Bash', 'exec_command', 'shell_command'].includes(
+                payload.tool_name ?? '',
+              ) &&
+              typeof (
+                (payload.tool_input as ToolInput)?.command ?? (payload.tool_input as ToolInput)?.cmd
+              ) === 'string'
+                ? {
+                    readSuggestion: readSuggestion(
+                      String(
+                        (payload.tool_input as ToolInput).command ??
+                          (payload.tool_input as ToolInput).cmd,
+                      ),
+                    ),
+                  }
+                : {}),
             }
           : {}),
       });
@@ -320,7 +372,7 @@ export async function handle(harness: string | undefined, raw: unknown): Promise
     const skills = loadedSkills(payload);
     if (skills.length) {
       try {
-        const project = loadProject(payload.cwd);
+        const project = resolvedProject ?? loadProject(payload.cwd);
         const session = sessionKey(project.root, harness!, payload.session_id);
         // Grok can deliver one call to several Halvard entries; only the first logs it.
         const call = typeof payload.tool_use_id === 'string' ? payload.tool_use_id : '';
@@ -343,7 +395,11 @@ export async function handle(harness: string | undefined, raw: unknown): Promise
   return result;
 }
 
-async function decide(harness: string | undefined, raw: unknown): Promise<HookResult> {
+async function decide(
+  harness: string | undefined,
+  raw: unknown,
+  resolved: (project: Project) => void,
+): Promise<HookResult> {
   if (!harness || !(HARNESSES as readonly string[]).includes(harness)) {
     throw new Error('unknown harness');
   }
@@ -356,15 +412,29 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
   const approval =
     event === 'UserPromptSubmit' &&
     typeof payload.prompt === 'string' &&
-    payload.prompt.trim().match(/^approve halvard ([a-f0-9]{64})$/);
+    payload.prompt.trim().match(/^approve halvard ([a-f0-9]{64})(?: (session-push))?$/);
   // Ordinary prompts must remain usable even when project configuration is broken.
   if (event === 'UserPromptSubmit' && !approval) return {};
   // A personal install loads these hooks in every session; there is no project to guard here.
-  if (!findRoot(payload.cwd)) return {};
-  const project = loadProject(payload.cwd);
+  const foundRoot = findRoot(payload.cwd);
+  if (!foundRoot) return {};
+  const project = projectAtRoot(foundRoot);
+  resolved(project);
   const { root, config } = project;
   const key = sessionKey(root, harness, payload.session_id);
-  if (event === 'SessionStart') {
+  if (event === 'SessionEnd') {
+    await withState(root, key, (state) => {
+      state.sessionPush = null;
+      state.sessionEnded = true;
+    });
+    return {};
+  }
+  if (event === 'SessionStart' || event === 'SessionContext') {
+    if (event === 'SessionStart')
+      await withState(root, key, (state) => {
+        state.sessionPush = null;
+        state.sessionEnded = false;
+      });
     return {
       context: startupContext(
         project,
@@ -384,6 +454,7 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
       (approval as RegExpMatchArray)[1]!,
       'prompt',
       deadline,
+      Boolean((approval as RegExpMatchArray)[2]),
     );
     return { context: message };
   }
@@ -496,7 +567,7 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
       reason:
         terminalOnly === 'approve'
           ? 'Only the user approves workflow requests. Ask the user to run the approve command.'
-          : 'Factory and migrate commands run only from your own terminal, never from an agent session.',
+          : 'Factory and migrate commands run only from your own terminal, never from an agent session. Ask the user to run this command there.',
     };
   }
   if (shellText) {
@@ -603,7 +674,7 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
         return {
           decision: 'deny',
           reason:
-            'Only the user approves workflow requests. A request identity cannot be passed to executable shell text or terminal input.',
+            'Only the user approves workflow requests. Ask the user to answer the original approval request, then retry the original operation; do not run its approve command.',
         };
     }
     const branch = currentBranch(root);
@@ -620,8 +691,10 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
       ) ||
       (shellParts?.length === 1 &&
         shellParts[0]![0] === 'git' &&
-        (['merge', 'push'].includes(shellParts[0]![1]!) ||
-          (shellParts[0]!.length >= 4 &&
+        (shellParts[0]![1] === 'push' ||
+          (shellParts[0]![1] === 'merge' && config.protectedBranches.includes(branch ?? '')) ||
+          (config.protectedBranches.includes(branch ?? '') &&
+            shellParts[0]!.length >= 4 &&
             shellParts[0]![1] === 'branch' &&
             shellParts[0]![2] === '-d' &&
             shellParts[0]!.slice(3).every((name) => /^[A-Za-z0-9][\w./-]*$/.test(name)))));
@@ -632,9 +705,9 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
         : null;
     const shipping =
       action.kind === 'shell'
-        ? shippingKind(action.command, config.readCommands, root)
+        ? shippingKind(action.command, config.readCommands, root, config.autonomy)
         : typed !== null
-          ? shippingKind(typed, config.readCommands, root)
+          ? shippingKind(typed, config.readCommands, root, config.autonomy)
           : null;
     const decision = evaluatePolicy({
       readonly: readonlyMode(payload),
@@ -693,7 +766,7 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
         if (config.workflow.requireReview && !(await hasReview(project, file.path, getTree()))) {
           return {
             decision: 'deny',
-            reason: 'Get a passing independent review on this tree before marking done.',
+            reason: `Get a passing independent review on this tree before marking done. Run: ${reviewCall(key, harness, config)}`,
           };
         }
       }
@@ -734,6 +807,30 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
             new Map([[resolve(root, file.path), file.after!]]),
           ),
         };
+      }
+      return {};
+    }
+    const push =
+      shellText &&
+      ((action.kind === 'shell' && resolve(action.cwd) === root) ||
+        payload.tool_name === 'write_stdin')
+        ? pushScope(project, shellText)
+        : null;
+    if (
+      push &&
+      state.sessionPush &&
+      !state.sessionEnded &&
+      push.branch === state.sessionPush.branch &&
+      push.remote === state.sessionPush.remote &&
+      push.url === state.sessionPush.url
+    ) {
+      if (
+        state.pending?.push?.remote === push.remote &&
+        state.pending.push.branch === push.branch &&
+        state.pending.push.url === push.url
+      ) {
+        state.pending = null;
+        state.approved = null;
       }
       return {};
     }
@@ -789,6 +886,7 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
         issue: again ? pending.issue + 1 : 1,
         root,
         summary: operationSummary(payload, action),
+        ...(push ? { push } : {}),
         call: toolCall,
         mode: payload.permission_mode ?? null,
         previous: again ? { id: pending.id, at: pending.at } : null,
@@ -803,7 +901,7 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
       `Request ${short(current.id)} was issued at ${clock(current.at)} and expires at ${clock(current.at + REQUEST_TTL)}.`;
     const asked: HookResult = {
       decision: 'ask',
-      reason: `${reason}\n${status}`,
+      reason: `${reason}\n${status}\nAsk the user to approve this request, then retry the exact operation.${push ? ' The user may approve pushes to this remote and branch for this session with: approve halvard ' + current.id + ' session-push' : ''}`,
       request: current.id,
       session: key,
     };

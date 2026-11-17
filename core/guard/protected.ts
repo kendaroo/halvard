@@ -1,12 +1,12 @@
 import type { FileChange, Project } from '../types.ts';
-import { existsSync, lstatSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { CONFIG, gateSteps, git, inside, matches, projectPath } from '../project.ts';
+import { CONFIG, gateSteps, inside, matches, projectPath } from '../project.ts';
 import { drivers } from '../harnesses/index.ts';
 
 // Edits that could rewrite the agent's own permissions, Git internals or the checks
 // behind the done proof still ask.
-export function protectedPatterns(project: Project, includeManifests = true) {
+export function protectedPatterns(project: Project, _includeManifests = true) {
   const { root, config } = project;
   const patterns = [
     CONFIG,
@@ -21,34 +21,6 @@ export function protectedPatterns(project: Project, includeManifests = true) {
     ...config.gateInputs.map((path) => projectPath(root, root, path)),
   ];
   for (const command of [...(config.gate ? gateSteps(config.gate) : []), config.review]) {
-    // Package managers dispatch through scripts in manifests, including workspace
-    // manifests and commands inside shell gates. Protect those definitions too.
-    if (includeManifests && command?.some((arg) => /\b(?:npm|pnpm|yarn|bun)\b/.test(arg))) {
-      patterns.push('package.json', '**/package.json', projectPath(root, root, 'package.json'));
-      // Normalization follows links. Keep manifest targets protected when a linked
-      // workspace manifest is edited through its real name instead of package.json.
-      if (existsSync(resolve(root, '.git'))) {
-        const manifests = git(root, [
-          'ls-files',
-          '--cached',
-          '--others',
-          '--exclude-standard',
-          '-z',
-          '--',
-          'package.json',
-          '**/package.json',
-        ]);
-        patterns.push(
-          ...manifests
-            .split('\0')
-            .filter(
-              (file) =>
-                file && lstatSync(resolve(root, file), { throwIfNoEntry: false })?.isSymbolicLink(),
-            )
-            .map((file) => projectPath(root, root, file)),
-        );
-      }
-    }
     if (command && command[0]!.includes('/') && inside(root, resolve(root, command[0]!))) {
       patterns.push(projectPath(root, root, command[0]!));
     }

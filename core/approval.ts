@@ -58,6 +58,7 @@ export async function approve(
   id: string,
   via: ApprovalVia,
   deadline?: number,
+  sessionPush = false,
 ): Promise<{ outcome: ApprovalOutcome; message: string }> {
   const { root } = project;
   const result = await withState(root, key, (state) => {
@@ -93,10 +94,22 @@ export async function approve(
         message: `Request ${short(id)} is stale: the working tree changed after it was made, so nothing was approved. Retry the operation to request approval on the current tree.`,
       };
     }
-    state.approved = { id, at: now, via };
+    if (sessionPush) {
+      if (!pending.push || state.sessionEnded) {
+        return {
+          outcome: 'unknown' as const,
+          message:
+            'Session push approval needs a pending explicit git push <remote> <current-feature-branch> in an active session; retry that command first.',
+        };
+      }
+      state.sessionPush = pending.push;
+    }
+    state.approved = sessionPush ? null : { id, at: now, via };
     return {
       outcome: 'approved' as const,
-      message: `Approved workflow request ${short(id)}, once. Retry the exact original operation before ${clock(now + GRANT_TTL)}.`,
+      message: sessionPush
+        ? `Approved pushes to ${pending.push!.remote}/${pending.push!.branch} for this session. Retry the push; a new or resumed session needs fresh consent.`
+        : `Approved workflow request ${short(id)}, once. Retry the exact original operation before ${clock(now + GRANT_TTL)}.`,
     };
   });
   if (

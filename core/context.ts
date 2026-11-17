@@ -77,8 +77,10 @@ export function startupContext(
   // point is named. Claude previews only the start of long context.
   const lines = [
     `Halvard is active for ${project.root}. Read AGENTS.md and any task specification before implementation.`,
-    'Start work on a feature or fix branch. Do not commit, merge, push or publish without explicit approval.',
-    'Use literal paths rather than shell variables in read commands; variables make a command unclassifiable.',
+    project.config.autonomy === 'free'
+      ? 'Work on a feature or fix branch; local commits are free. Push, remote merge, publish and protected refs need approval.'
+      : 'Work on a feature or fix branch; local history edits are free. Commit, push, remote merge, publish and protected refs need approval.',
+    'Path variables are allowed with basic file readers; use literal syntax for other queries.',
     `Project configuration: ${existsSync(resolve(project.root, CONFIG)) ? CONFIG : `defaults (no ${CONFIG})`}. Session key: ${key}.`,
     project.config.gate
       ? `Run the full configured gate with: ${gateCommand}`

@@ -8,7 +8,7 @@ Halvard is a personal development assistant for Claude Code, Codex, Pi, Grok Bui
 
 ## How it works
 
-There are two parts. The engine is a set of hooks that run at session start, on each prompt and around every tool call. Its guard allows only reads on `main`. Recognized Git and GitHub CLI commands that commit, merge, push or publish require approval, as do explicit updates to protected branch refs. It refuses to mark a task done until the gate (the check command in `.halvard.json`) and the review have both passed on the current tree. MCP tools stay under the host's permissions. These hooks are workflow guardrails, not an OS sandbox against arbitrary code running as your user. The skills tell the agent how to plan, implement, test and review.
+There are two parts. The engine is a set of hooks that run at session start, on each prompt and around every tool call. Its guard allows only reads on `main`. Local history edits and aliases run freely on feature branches. Commit approval stays the default; optional `autonomy: "free"` permits plain local commits. Push, GitHub PR merge, publish/release and explicit protected-ref updates require approval. It refuses to mark a task done until the gate (the check command in `.halvard.json`) and the review have both passed on the current tree. MCP tools stay under the host's permissions. These hooks are workflow guardrails, not an OS sandbox against arbitrary code running as your user. The skills tell the agent how to plan, implement, test and review.
 
 ## Install
 
@@ -35,7 +35,7 @@ Choose **Solo** for ordinary work, **Team** for coordinated Herdr panes, or **Fa
 
 ## Solo
 
-Open one agent in the repository and describe the task, or call `/halvard`. The agent creates a branch and `docs/tasks/<id>.md`. For anything bigger than a small fix, it writes acceptance criteria and a plan, then stops so you can read them. Next it implements, runs the gate and sends the diff to a reviewer from another harness. A blocked review gets one fix pass and one re-review. Finally the agent shows the diff, offers a retro and asks before committing.
+Open one agent in the repository and describe the task, or call `/halvard`. The agent creates a branch and `docs/tasks/<id>.md`. For anything bigger than a small fix, it writes acceptance criteria and a plan, then stops so you can read them. Next it implements, runs the gate and sends the diff to a reviewer from another harness. A blocked review gets one fix pass and one re-review. Finally the agent shows the diff and verification; commits follow the owner’s autonomy setting and repository instructions.
 
 ## Team with Herdr
 

@@ -108,10 +108,16 @@ function strings(value: unknown, key: string): string[] {
 export function loadProject(cwd: string, proposed?: unknown): Project {
   const root = findRoot(cwd);
   if (!root) throw new Error('no repository or workflow configuration found');
+  return projectAtRoot(root, proposed);
+}
+
+// Callers that already resolved the canonical repository need not spawn Git again.
+export function projectAtRoot(root: string, proposed?: unknown): Project {
   const file = resolve(root, CONFIG);
   const raw: unknown = proposed ?? (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {});
   const keys = [
     'version',
+    'autonomy',
     'protectedBranches',
     'taskFiles',
     'doneMarker',
@@ -139,6 +145,9 @@ export function loadProject(cwd: string, proposed?: unknown): Project {
   }
   if (input.version !== undefined && input.version !== 1) {
     throw new Error('unsupported workflow configuration version');
+  }
+  if (input.autonomy !== undefined && !['standard', 'free'].includes(input.autonomy)) {
+    throw new Error('autonomy must be standard or free');
   }
   const config = {
     protectedBranches: ['main', 'master'],

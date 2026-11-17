@@ -3,7 +3,7 @@ import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { projectHoldsData, protectedRoots, stateRoot, workspaceRoot } from '../config/paths.ts';
-import { git as readGit, inside, outsideProject, physicalPath } from '../project.ts';
+import { inside, outsideProject, physicalPath } from '../project.ts';
 
 export type ShellKind = 'read' | 'outside' | 'branch' | 'opaque' | 'mutation';
 
@@ -150,18 +150,7 @@ export function chain(text: string) {
 
 export const commands = (text: string) => chain(text)?.segments ?? null;
 
-const SHIPPING_GIT = new Set([
-  'commit',
-  'merge',
-  'push',
-  'cherry-pick',
-  'revert',
-  'am',
-  'pull',
-  'rebase',
-  'commit-tree',
-  'send-email',
-]);
+const SHIPPING_GIT = new Set(['commit', 'push', 'send-email']);
 const SHIPPING_WORDS = new Set(['publish', 'push', 'deploy', 'release', 'upload']);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'eval']);
 // Git global options whose value is a separate word.
@@ -192,55 +181,6 @@ function gitCommand(segment: string[]) {
   }
   return { verb: command[i], args: command.slice(i + 1), options: command.slice(1, i) };
 }
-
-// Unknown verbs may be aliases or external git-* executables. Asking avoids
-// loading the user's alias configuration or executing it to classify a command.
-const LOCAL_GIT = new Set([
-  'add',
-  'restore',
-  'reset',
-  'rm',
-  'mv',
-  'checkout',
-  'switch',
-  'branch',
-  'config',
-  'clean',
-  'fetch',
-  'stash',
-  'tag',
-  'remote',
-  'worktree',
-  'init',
-  'clone',
-  'apply',
-  'symbolic-ref',
-  'update-ref',
-  'reflog',
-  'repack',
-  'gc',
-  'prune',
-  'fsck',
-  'cat-file',
-  'hash-object',
-  'write-tree',
-  'read-tree',
-  'update-index',
-  'check-attr',
-  'check-ref-format',
-  'archive',
-  'bisect',
-  'bundle',
-  'submodule',
-  'sparse-checkout',
-  'maintenance',
-  'count-objects',
-  'diff-index',
-  'diff-files',
-  'diff-tree',
-  'for-each-ref',
-  'help',
-]);
 
 export type ShippingKind = 'shipping' | 'uncertain';
 export interface Shipping {
@@ -711,6 +651,28 @@ export function protectedRefChange(
       return true;
     if (!git) continue;
     const args = git.args.filter((arg) => !arg.startsWith('-'));
+    if (git.verb === 'rebase') {
+      // Narrow the former blanket rebase approval without dropping consent for
+      // its optional target branch: "rebase main" only names an upstream.
+      const values = new Set([
+        '--onto',
+        '--exec',
+        '-x',
+        '--strategy',
+        '-s',
+        '--strategy-option',
+        '-X',
+        '--whitespace',
+      ]);
+      const positional: string[] = [];
+      for (let i = 0; i < git.args.length; i++) {
+        if (values.has(git.args[i]!)) i++;
+        else if (!git.args[i]!.startsWith('-')) positional.push(git.args[i]!);
+      }
+      const target =
+        positional.length > 1 || git.args.includes('--root') ? positional.at(-1) : undefined;
+      if (target && protectedRef(target)) return true;
+    }
     if (git.verb === 'branch' && !branchListing(git.args) && args.some(protectedRef)) return true;
     if (
       ['checkout', 'switch'].includes(git.verb ?? '') &&
@@ -732,33 +694,6 @@ export function protectedRefChange(
         ...git.args.filter((word) => word.includes(':')),
         ...git.options.filter((word) => word.includes(':')),
       ];
-      if (cwd) {
-        let directory = dirs[index] ?? cwd;
-        for (let i = 0; i < git.options.length; i++) {
-          if (git.options[i] === '-C' && git.options[i + 1])
-            directory = resolve(directory, git.options[++i]!);
-          else if (/^--(?:git-dir|work-tree|namespace)(?:=|$)/.test(git.options[i]!)) return true;
-        }
-        try {
-          refspecs.push(
-            ...readGit(directory, [
-              '-c',
-              'core.fsmonitor=false',
-              'config',
-              '--null',
-              '--get-regexp',
-              /^remote\..*\.fetch$/.source,
-            ])
-              .split('\0')
-              .filter(Boolean)
-              .map((entry) => entry.slice(entry.indexOf('\n') + 1)),
-          );
-        } catch (error) {
-          // Exit 1 means no mapping. Failure to inspect an existing mapping cannot
-          // establish that fetch leaves protected refs alone.
-          if ((error as { status?: number }).status !== 1) return true;
-        }
-      }
       for (const arg of refspecs) {
         const dest = arg.includes(':') ? arg.slice(arg.lastIndexOf(':') + 1) : '';
         if (
@@ -789,68 +724,16 @@ function segmentShipping(
   const command = runs(segment);
   const name = base(command[0] ?? '');
   const git = gitCommand(segment);
-  if (
-    git &&
-    (git.options.some((word) => /^-c?alias\.|^alias\./.test(word)) ||
-      (git.verb &&
-        !GIT_READS.has(git.verb) &&
-        !LOCAL_GIT.has(git.verb) &&
-        !SHIPPING_GIT.has(git.verb)))
-  ) {
-    return {
-      kind: 'uncertain',
-      why: 'It uses a Git alias or an unknown Git subcommand that may commit or ship.',
-    };
-  }
   if (name.toLowerCase() === 'gh') {
     const index = command.indexOf('pr');
     if (
-      (index > 0 && ['merge', 'create'].includes(command[index + 1] ?? '')) ||
+      (index > 0 && command[index + 1] === 'merge') ||
       (command.includes('api') &&
         command.some((word) =>
           /(?:^|\/)pulls\/[^/]+\/merge(?:$|\?)|\bmergePullRequest\b/.test(word),
         ))
     )
       return { kind: 'shipping' };
-    const verb = command[1];
-    if (
-      verb &&
-      !verb.startsWith('-') &&
-      !new Set([
-        'pr',
-        'api',
-        'issue',
-        'repo',
-        'auth',
-        'run',
-        'workflow',
-        'release',
-        'gist',
-        'browse',
-        'completion',
-        'config',
-        'extension',
-        'alias',
-        'codespace',
-        'label',
-        'cache',
-        'search',
-        'status',
-        'ruleset',
-        'variable',
-        'secret',
-        'attestation',
-        'project',
-        'ssh-key',
-        'gpg-key',
-        'help',
-      ]).has(verb)
-    ) {
-      return {
-        kind: 'uncertain',
-        why: 'It uses an unknown GitHub CLI command that may be an alias or extension.',
-      };
-    }
   }
   if (git?.verb === 'submodule' && git.args.includes('foreach')) {
     for (const word of git.args.filter((word) => /\s/.test(word))) {
@@ -930,7 +813,11 @@ export function shippingKind(
   text: string,
   readCommands: ReadCommand[] = [],
   root?: string,
+  autonomy?: 'standard' | 'free',
 ): Shipping | null {
+  const exact = commands(text);
+  if (autonomy === 'free' && exact?.length === 1 && gitCommand(exact[0]!)?.verb === 'commit')
+    return null;
   const split = text.includes('<<') ? heredocs(text) : { command: text, bodies: [] };
   if (split) {
     for (const { receiver, body, expands, written } of split.bodies) {
@@ -1486,6 +1373,24 @@ function leavesBranch(segment: string[], root?: string, cwd?: string) {
   );
 }
 
+// These readers cannot execute or write via their options. Unknown parameter
+// values are data, so no environment lookup or shell evaluation is needed.
+function parameterRead(text: string) {
+  const expanded = text
+    .replace(/\$\(pwd\)/g, '__halvard_path__')
+    .replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*/g, '__halvard_path__');
+  if (expanded === text) return false;
+  const parsed = parse(expanded, false);
+  const readers = new Set(['ls', 'cat', 'head', 'tail', 'wc', 'du', 'readlink', 'realpath']);
+  return Boolean(
+    parsed &&
+    !parsed.redirects.length &&
+    parsed.segments.every(
+      (segment) => readers.has(segment[0]!) && !segment[0]!.includes('__halvard_path__'),
+    ),
+  );
+}
+
 export function shellKind(
   text: string,
   readCommands: ReadCommand[],
@@ -1493,7 +1398,7 @@ export function shellKind(
   cwd?: string,
 ): ShellKind {
   const parsed = parse(text);
-  if (!parsed) return 'opaque';
+  if (!parsed) return parameterRead(text) ? 'read' : 'opaque';
   if (!parsed.comment) return classify(parsed, readCommands, root, cwd);
   // A commented command is a read only if it also reads when '#' is a plain
   // word: trailing comment words become arguments, and a segment starting

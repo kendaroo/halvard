@@ -55,7 +55,6 @@ const denied = [
   "jq --arg name '.name'",
   "sed -n '$p' -i source.txt",
   'ps -axo pid > output',
-  'cat "$FILE"',
   'nl -ba README.md > numbered.txt',
   'nl -ba "$FILE"',
 ];

@@ -83,7 +83,6 @@ for (const harness of ['pi', 'claude', 'codex']) {
       'jq --run source.txt',
       'jq -f source.txt',
       "jq --output result '.'",
-      'cat "$TASK"',
     ]) {
       assert.equal(
         (await call(root, harness, 'PreToolUse', 'Bash', { command }, { permission_mode: 'plan' }))
@@ -94,7 +93,7 @@ for (const harness of ['pi', 'claude', 'codex']) {
     }
     assert.match(
       (await call(root, harness, 'SessionStart')).context!,
-      /literal paths rather than shell variables/,
+      /Path variables are allowed/,
     );
   });
 
@@ -115,7 +114,6 @@ for (const harness of ['pi', 'claude', 'codex']) {
     for (const command of [
       'git commit -m x',
       'git -C . commit -m x',
-      'git merge feature/other',
       'git push',
       'npm test && git push',
       'npm publish',
@@ -182,7 +180,15 @@ for (const harness of ['pi', 'claude', 'codex']) {
     const config = JSON.parse(readFileSync(join(root, '.halvard.json'), 'utf8')) as ProjectConfig;
     config.extensions = ['guard.mjs'];
     writeFileSync(join(root, '.halvard.json'), JSON.stringify(config));
-    assert.equal((await bash('npm test')).reason!, 'extension blocked');
+    assert.match(
+      (await bash('npm test')).reason!,
+      /^extension blocked\nNext: run node .* doctor --author/,
+    );
+    writeFileSync(join(root, 'guard.mjs'), "export const pre = () => 'check failed';\n");
+    assert.match(
+      (await bash('npm test')).reason!,
+      /^check failed\nNext: run node .* doctor --author/,
+    );
   });
 }
 

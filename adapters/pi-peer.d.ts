@@ -56,6 +56,7 @@ declare module '@earendil-works/pi-coding-agent' {
     turn_end: { message: Message };
     agent_end: { messages: Message[] };
     session_start: Record<string, unknown>;
+    session_shutdown: Record<string, unknown>;
   }
   export interface ExtensionAPI {
     registerFlag(
