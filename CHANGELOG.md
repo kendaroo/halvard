@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Deny terminal-only command bypasses and direct authority-state/workspace forgery; require approval for additional Git/GitHub shipping and protected-ref updates.
+- Block pending-request reuse through globbed or renamed runners and authority-state writes through arbitrary literal-path writers, while preserving ordinary factory-path reads.
+- Keep startup context within native previews at long install paths and correlate completion independently of JSON field order.
+- Typecheck and format shared JavaScript implementations and restore native plugin settings/cache after reported Claude Code, Codex or Pi update failures.
 - Bind Team pane verdicts to prepared task/tree/gate requests; reject stale and legacy verdicts.
 - Protect package-manager gate definitions and explicit indirect gate inputs.
 - Share ownership-safe lock recovery, seal holdout environments and observe late reverts.

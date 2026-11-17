@@ -14,11 +14,14 @@ CI runs TypeScript, formatting, behavior tests and packed installation on Node 2
 | Approve once allows one exact retry | pending | pending | pending | pending | pending |
 | Changed tree / expired request rejects old approval | pending | pending | pending | pending | pending |
 | Restart/update preserves enforcement | pending | pending | pending | pending | pending |
+| Successful status edit records completion and clears Team enforcement | pending | pending | pending | pending | pending |
 | Hook error/timeout behavior observed | pending | pending | pending | pending | pending |
 
 Use `npm run verify-hosts` for the packed Codex hook subprocess protocol and, when installed, Claude strict manifest validation. Add `-- --pi-loader /path/to/pi/dist/core/extensions/loader.js` for Pi's loader. The script isolates its data, sends no model prompts and changes no trust. Its output names skipped checks. Do not mark a native matrix cell passed from protocol fixtures alone.
 
 Codex also needs actual form tests in supported clients: normal policy, Full Access with standard-form input, absent elicitation, rejection, cancellation, expiry and the exact chat fallback. Confirm the session binding. Cursor needs both shell and file pre-tool delivery checked. Grok needs headless allow/deny probes, including any configured always-approve option, before unattended authoring. Different harnesses may still use the same model; record actual reviewer model identity.
+
+Completion fixtures cover representative native pre/post payloads for all five adapters, including reordered fields. Observe actual successful and failed edits in each client before marking completion cells passed. For Claude Code, Codex and Pi, test a failed update after plugin removal in an isolated native profile and confirm that settings and caches are restored; stub installer tests alone do not prove native recovery.
 
 ## Herdr
 
