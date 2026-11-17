@@ -3,11 +3,15 @@ import type { Fixtures } from './script-stubs.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
   readlinkSync,
+  readdirSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -92,6 +96,136 @@ test('install script refreshes and reinstalls an existing install', (t) => {
     `codex plugin add ${plugin}`,
     `pi update ${pi}`,
   ]);
+});
+
+for (const harness of ['claude', 'codex', 'pi']) {
+  test(`failed ${harness} replacement restores settings and the previous hook cache`, (t) => {
+    const config =
+      harness === 'claude'
+        ? '.claude/settings.json'
+        : harness === 'codex'
+          ? '.codex/config.toml'
+          : '.pi/agent/settings.json';
+    const cache =
+      harness === 'claude'
+        ? '.claude/plugins'
+        : harness === 'codex'
+          ? '.codex/plugins'
+          : '.pi/agent/git';
+    const fixtures = lists(
+      [{ name: 'ghulando' }],
+      harness === 'claude' ? [{ id: plugin, scope: 'user' }] : [],
+      [{ name: 'ghulando' }],
+      harness === 'codex' ? [{ pluginId: plugin }] : [],
+      harness === 'pi' ? `User packages:\n  ${oldPi}\n` : 'User packages:\n',
+    );
+    const remove = `${harness}-${harness === 'pi' ? 'remove-' + oldPi.replaceAll('/', '_') : 'plugin-' + (harness === 'claude' ? 'uninstall' : 'remove') + '-' + plugin}`;
+    const install = `${harness}-${harness === 'pi' ? 'install-' + pi.replaceAll('/', '_') : 'plugin-' + (harness === 'claude' ? 'install' : 'add') + '-' + plugin}`;
+    fixtures[remove + '.sh'] =
+      `node -e 'const fs=require("fs"),p=require("path");fs.writeFileSync(p.join(process.env.HOME,"${config}"),"disabled");fs.rmSync(p.join(process.env.HOME,"${cache}"),{recursive:true,force:true});'`;
+    fixtures[install + '.sh'] =
+      `node -e 'const fs=require("fs"),p=require("path");fs.mkdirSync(p.join(process.env.HOME,"${cache}"),{recursive:true});fs.writeFileSync(p.join(process.env.HOME,"${cache}/partial"),"broken new cache");'`;
+    fixtures[install + '.fail'] = '';
+    const result = runScript(t, 'install.sh', fixtures, {
+      prepare(home) {
+        mkdirSync(join(home, cache), { recursive: true });
+        writeFileSync(join(home, config), 'original settings\n');
+        chmodSync(join(home, config), 0o640);
+        writeFileSync(join(home, cache, 'hook.ts'), 'previous guard\n');
+      },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(readFileSync(join(result.home, config), 'utf8'), 'original settings\n');
+    assert.equal(statSync(join(result.home, config)).mode & 0o777, 0o640);
+    assert.equal(readFileSync(join(result.home, cache, 'hook.ts'), 'utf8'), 'previous guard\n');
+    assert.equal(existsSync(join(result.home, cache, 'partial')), false);
+    assert.match(result.stdout, /Restored the previous plugin settings and cache/);
+    const backups = join(result.home, '.halvard/config/install-backups');
+    assert.ok(readdirSync(backups).some((name) => name.startsWith(harness + '-')));
+  });
+}
+
+test('replacement restores linked settings without replacing the link', (t) => {
+  const fixtures = lists(
+    [{ name: 'ghulando' }],
+    [{ id: plugin, scope: 'user' }],
+    [],
+    [],
+    'User packages:\n',
+  );
+  fixtures[`claude-plugin-uninstall-${plugin}.sh`] =
+    'node -e \'require("fs").writeFileSync(process.env.HOME+"/.claude/settings.json","disabled")\'';
+  fixtures[`claude-plugin-install-${plugin}.fail`] = '';
+  const result = runScript(t, 'install.sh', fixtures, {
+    prepare(home) {
+      mkdirSync(join(home, '.claude'));
+      mkdirSync(join(home, 'dotfiles'));
+      writeFileSync(join(home, 'dotfiles/settings.json'), 'original linked settings');
+      symlinkSync('../dotfiles/settings.json', join(home, '.claude/settings.json'));
+    },
+  });
+  assert.equal(result.status, 1);
+  assert.equal(
+    readlinkSync(join(result.home, '.claude/settings.json')),
+    '../dotfiles/settings.json',
+  );
+  assert.equal(
+    readFileSync(join(result.home, 'dotfiles/settings.json'), 'utf8'),
+    'original linked settings',
+  );
+});
+
+test('checkpoint preflight failure never uninstalls the working plugin', (t) => {
+  const fixtures = lists(
+    [{ name: 'ghulando' }],
+    [{ id: plugin, scope: 'user' }],
+    [],
+    [],
+    'User packages:\n',
+  );
+  const result = runScript(t, 'install.sh', fixtures, {
+    prepare(home) {
+      mkdirSync(join(home, '.claude'));
+      symlinkSync('missing-plugin-state', join(home, '.claude/plugins'));
+    },
+  });
+  assert.equal(result.status, 1);
+  assert.deepEqual(result.calls, []);
+  assert.match(result.stderr, /Resolve dangling plugin path/);
+});
+
+test('a later harness failure preserves an earlier successful update', (t) => {
+  const fixtures = lists(
+    [{ name: 'ghulando' }],
+    [{ id: plugin, scope: 'user' }],
+    [{ name: 'ghulando' }],
+    [{ pluginId: plugin }],
+    'User packages:\n',
+  );
+  fixtures[`claude-plugin-install-${plugin}.sh`] =
+    'node -e \'require("fs").writeFileSync(process.env.HOME+"/.claude/settings.json","new Claude settings")\'';
+  fixtures[`codex-plugin-remove-${plugin}.sh`] =
+    'node -e \'require("fs").writeFileSync(process.env.HOME+"/.codex/config.toml","disabled")\'';
+  fixtures[`codex-plugin-add-${plugin}.fail`] = '';
+  const result = runScript(t, 'install.sh', fixtures, {
+    prepare(home) {
+      mkdirSync(join(home, '.claude'));
+      mkdirSync(join(home, '.codex'));
+      writeFileSync(join(home, '.claude/settings.json'), 'old Claude settings');
+      writeFileSync(join(home, '.codex/config.toml'), 'old Codex settings');
+    },
+  });
+  assert.equal(result.status, 1);
+  assert.equal(
+    readFileSync(join(result.home, '.claude/settings.json'), 'utf8'),
+    'new Claude settings',
+  );
+  assert.equal(readFileSync(join(result.home, '.codex/config.toml'), 'utf8'), 'old Codex settings');
+  assert.ok(
+    !readdirSync(join(result.home, '.halvard/config/install-backups')).some((name) =>
+      name.startsWith('claude-'),
+    ),
+  );
 });
 
 test('install script stops before changes when a harness reports unexpected output', (t) => {

@@ -81,7 +81,87 @@ c_grok='38;5;45'
 c_cursor='38;5;33'
 
 out=$(mktemp "${TMPDIR:-/tmp}/halvard-install.XXXXXX")
-trap 'rm -f "$out"' EXIT
+rollback=
+
+# The curl | sh entry point has no checkout from which to import a helper.
+# Snapshot plugin settings/cache, never chats or authentication files. Preserve
+# failed state and backups when recovery is needed; this is not crash-atomic.
+checkpoint() {
+  node - "$@" <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+const [action, name, ...args] = process.argv.slice(2);
+const stat = (file) => fs.lstatSync(file, { throwIfNoEntry: false });
+const copy = (from, to) => {
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.cpSync(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+};
+if (action === 'save') {
+  const [base, ...sources] = args;
+  fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+  const backup = fs.mkdtempSync(path.join(base, name + '-'));
+  const entries = sources.map((raw, index) => {
+    const source = path.resolve(raw), before = stat(source);
+    if (before?.isSymbolicLink() && !fs.existsSync(source)) throw Error(`Resolve dangling plugin path before updating: ${source}`);
+    const physical = before ? fs.realpathSync(source) : source;
+    const type = before && fs.statSync(source);
+    if (type && !type.isFile() && !type.isDirectory()) throw Error(`Not a file or directory: ${source}`);
+    if (base === physical || base.startsWith(physical + path.sep)) throw Error('Plugin state cannot contain its own backup directory');
+    if (before) copy(physical, path.join(backup, 'before', String(index)));
+    return { source, physical, existed: Boolean(before), link: before?.isSymbolicLink() ? fs.readlinkSync(source) : null };
+  });
+  fs.writeFileSync(path.join(backup, 'snapshot.json'), JSON.stringify({ entries }), { mode: 0o600 });
+  console.log(backup);
+} else if (action === 'restore') {
+  const backup = name;
+  const { entries } = JSON.parse(fs.readFileSync(path.join(backup, 'snapshot.json'), 'utf8'));
+  const preserve = (file, tag) => {
+    if (!stat(file)) return;
+    copy(file, path.join(backup, 'failed', tag));
+    fs.rmSync(file, { recursive: true, force: true });
+  };
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    preserve(entry.physical, String(index));
+    if (entry.existed) copy(path.join(backup, 'before', String(index)), entry.physical);
+    if (entry.link !== null) {
+      const current = stat(entry.source);
+      if (!current?.isSymbolicLink() || fs.readlinkSync(entry.source) !== entry.link) {
+        preserve(entry.source, 'link-' + index);
+        fs.mkdirSync(path.dirname(entry.source), { recursive: true });
+        fs.symlinkSync(entry.link, entry.source);
+      }
+    }
+  }
+  console.log(`Restored the previous plugin settings and cache. Recovery backup: ${backup}`);
+} else if (action === 'discard') {
+  fs.rmSync(name, { recursive: true, force: true });
+} else throw Error('Unknown checkpoint action');
+NODE
+}
+
+begin_harness() {
+  harness_name=$1
+  shift
+  rollback=$(checkpoint save "$harness_name" "$halvard_home/install-backups" "$@")
+}
+
+finish_harness() {
+  saved=$rollback
+  rollback=
+  checkpoint discard "$saved" || note "Kept the recovery backup at $saved"
+}
+
+cleanup() {
+  result=$?
+  trap - EXIT
+  if [ -n "$rollback" ]; then
+    checkpoint restore "$rollback" || fail "Recovery incomplete; keep the backup at $rollback"
+  fi
+  rm -f "$out"
+  exit "$result"
+}
+trap cleanup EXIT
 
 # quietly <command...>: run a harness command and keep its output in $out.
 quietly() {
@@ -171,6 +251,7 @@ if command -v claude > /dev/null; then
   plugins=$(listing claude plugin list --json)
   expect "$markets" "Array.isArray(j) && j.every((m) => typeof m?.name === 'string')" "claude plugin marketplace list"
   expect "$plugins" "Array.isArray(j) && j.every((p) => typeof p?.id === 'string' && typeof p.scope === 'string')" "claude plugin list"
+  begin_harness claude "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.local.json" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins"
   for id in $old_ids; do
     if has "$plugins" "j.some((p) => p.id === '$id' && p.scope === 'user')"; then
       step "removed the earlier $id" claude plugin uninstall "$id"
@@ -195,6 +276,7 @@ if command -v claude > /dev/null; then
       note "Projects still enable $id. In each one run: claude plugin uninstall $id --scope project"
     fi
   done
+  finish_harness
 else
   skip "not on PATH, skipped"
 fi
@@ -205,6 +287,7 @@ if command -v codex > /dev/null; then
   plugins=$(listing codex plugin list --json)
   expect "$markets" "Array.isArray(j.marketplaces) && j.marketplaces.every((m) => typeof m?.name === 'string')" "codex plugin marketplace list"
   expect "$plugins" "Array.isArray(j.installed) && j.installed.every((p) => typeof p?.pluginId === 'string')" "codex plugin list"
+  begin_harness codex "${CODEX_HOME:-$HOME/.codex}/config.toml" "${CODEX_HOME:-$HOME/.codex}/plugins" "${CODEX_HOME:-$HOME/.codex}/plugins.json"
   for id in $old_ids; do
     if has "$plugins" "j.installed.some((p) => p.pluginId === '$id')"; then
       step "removed the earlier $id" codex plugin remove "$id"
@@ -224,6 +307,7 @@ if command -v codex > /dev/null; then
     r_codex=updated
   fi
   step "installed $plugin@$market" codex plugin add "$plugin@$market"
+  finish_harness
 else
   skip "not on PATH, skipped"
 fi
@@ -231,6 +315,7 @@ fi
 section "$c_pi" "Pi"
 if command -v pi > /dev/null; then
   packages=$(listing pi list)
+  begin_harness pi "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/git" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/npm"
   if printf '%s\n' "$packages" | grep -qxF "  $old_pi"; then
     step "removed the earlier $old_pi" pi remove "$old_pi"
   fi
@@ -241,6 +326,7 @@ if command -v pi > /dev/null; then
     step "installed $pi_source" pi install "$pi_source"
     r_pi=installed
   fi
+  finish_harness
 else
   skip "not on PATH, skipped"
 fi

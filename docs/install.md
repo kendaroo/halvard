@@ -19,7 +19,9 @@ The install script does this for every harness it finds on your `PATH`, and runn
 curl -fsSL https://raw.githubusercontent.com/ghulando/halvard/main/scripts/install.sh | sh
 ```
 
-It also removes an install under the earlier `agent-workflow` name. It prints one colored section per harness with one line per step, and a summary at the end. A harness's own command output stays hidden unless a step fails; then the script shows that output and stops, leaving the harnesses after it unchanged. Add `--verbose` (`... | sh -s -- --verbose`, or `HALVARD_VERBOSE=1`) to see every command and its output. Then follow "After installing". The sections below are the same steps by hand.
+It also removes an install under the earlier `agent-workflow` name. It prints one colored section per harness with one line per step, and a summary at the end. A harness's own command output stays hidden unless a step fails; then the script shows that output and stops, leaving the harnesses after it unchanged. Add `--verbose` (`... | sh -s -- --verbose`, or `HALVARD_VERBOSE=1`) to see every command and its output. Then follow "After installing". The sections below show the native commands by hand.
+
+Before changing Claude Code, Codex or Pi, the script snapshots that harness's plugin settings and cache under `<Halvard config home>/install-backups` (normally `~/.halvard/config/install-backups`). A reported command failure restores that harness's previous settings and cache, including a removed plugin; earlier successful harness updates stay installed. Successful snapshots are deleted. Failed attempts retain the original snapshot and failed replacement files, and print the backup path for inspection or manual recovery if restoration fails. Chats and authentication files are excluded. This recovery does not cover a process crash; avoid changing native plugin settings concurrently while the script runs.
 
 ### Claude Code
 
@@ -96,7 +98,7 @@ The script copies the layout, the theme and the `halvard-watch` and `halvard-ses
 
 ## Update
 
-Run the install script again, or by hand:
+Run the install script again to update with the recovery described above. The equivalent native commands below do not provide that recovery; preserve your plugin settings and cache before manually removing an installed plugin:
 
 ```sh
 claude plugin marketplace update ghulando
