@@ -13,9 +13,9 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { pluginRoot, quote } from '../core/shared/plugin.ts';
-import { sessionKey } from '../core/state.ts';
-import { hookOutput } from '../core/harnesses/index.ts';
+import { pluginRoot, quote } from '../src/plugin.ts';
+import { sessionKey } from '../src/state.ts';
+import { driver } from '../src/harness/index.ts';
 import { fixture, call, writeInput } from './hook-fixture.ts';
 
 test('Codex explicit approval is one-use, operation-bound, session-bound and tree-bound', async (t) => {
@@ -27,11 +27,11 @@ test('Codex explicit approval is one-use, operation-bound, session-bound and tre
   const requested = await call(root, 'codex', 'PreToolUse', tool, input);
   assert.equal(requested.decision, 'ask');
   assert.equal(
-    hookOutput('codex', 'PreToolUse', requested).hookSpecificOutput!.permissionDecision,
+    driver('codex').output('PreToolUse', requested).hookSpecificOutput!.permissionDecision,
     'deny',
   );
   assert.equal(
-    hookOutput('claude', 'PreToolUse', requested).hookSpecificOutput!.permissionDecision,
+    driver('claude').output('PreToolUse', requested).hookSpecificOutput!.permissionDecision,
     'ask',
   );
   await call(root, 'codex', 'UserPromptSubmit', undefined, undefined, {
@@ -56,7 +56,7 @@ test('Codex explicit approval is one-use, operation-bound, session-bound and tre
   assert.equal((await call(root, 'codex', 'PreToolUse', tool, input)).decision, 'ask');
 });
 
-test('checkout exemption validates branches in the shell execution repository', async (t) => {
+test('a file restore on a protected branch is refused; a branch switch is not', async (t) => {
   const root = fixture(t);
   execFileSync('git', ['add', 'source.txt'], { cwd: root });
   execFileSync(
@@ -94,9 +94,11 @@ test('checkout exemption validates branches in the shell execution repository', 
   );
   writeFileSync(join(nested, 'source.txt'), 'nested dirty\n');
   execFileSync('git', ['branch', 'feature/nested'], { cwd: nested });
-  for (const harness of ['pi', 'claude', 'codex']) {
+  // Without --, git checkout cannot tell a file from a branch here; the guard takes it for a
+  // branch switch and leaves file restores to the spelling with --.
+  for (const harness of ['claude', 'codex']) {
     const result = await call(root, harness, 'PreToolUse', 'Bash', {
-      command: 'git checkout source.txt',
+      command: 'git checkout -- source.txt',
       workdir: nested,
     });
     assert.equal(result.decision, 'deny', harness);
@@ -144,81 +146,34 @@ test('the workflow runner task commands work on protected branches', async (t) =
       command,
     );
   }
-  for (const command of [
-    `${runner} task-handoff docs/tasks/task.md --author codex`,
-    `${runner} install-user --apply`,
-  ]) {
-    // Runner commands that write task files or Halvard's data are edits.
-    assert.equal(
-      (await call(root, 'claude', 'PreToolUse', 'Bash', { command })).decision,
-      'deny',
-      command,
-    );
-  }
-  for (const command of [
-    `${runner} task-start login 'Add login' --author claude --apply`,
-    `${runner} task-start login 'Add login' --author claude --fix --fix`,
-    `${runner} retro-events login extra`,
-    `node other.mjs task-start login 'Add login' --author claude`,
-  ]) {
-    // Not recognised as runner calls, reads or known writes: they run only when approved.
-    assert.equal(
-      (await call(root, 'claude', 'PreToolUse', 'Bash', { command })).decision,
-      'ask',
-      command,
-    );
-  }
-  // Starting a task writes files, so a read-only session still refuses it.
+  // Runner commands that write task files are edits, refused on main.
   assert.equal(
     (
-      await call(
-        root,
-        'claude',
-        'PreToolUse',
-        'Bash',
-        { command: `${runner} task-start login 'Add login' --author claude` },
-        { permission_mode: 'plan' },
-      )
+      await call(root, 'claude', 'PreToolUse', 'Bash', {
+        command: `${runner} task-handoff docs/tasks/task.md --author codex`,
+      })
     ).decision,
     'deny',
   );
+  const plan = (command: string) =>
+    call(root, 'claude', 'PreToolUse', 'Bash', { command }, { permission_mode: 'plan' });
+  // Starting a task writes files, so a read-only session still refuses it.
   assert.equal(
-    (
-      await call(
-        root,
-        'claude',
-        'PreToolUse',
-        'Bash',
-        { command: `${runner} task-resume docs/tasks/task.md` },
-        { permission_mode: 'plan' },
-      )
-    ).decision,
-    undefined,
+    (await plan(`${runner} task-start login 'Add login' --author claude`)).decision,
+    'deny',
   );
+  assert.equal((await plan(`${runner} task-resume docs/tasks/task.md`)).decision, undefined);
   assert.equal(
-    (
-      await call(
-        root,
-        'claude',
-        'PreToolUse',
-        'Bash',
-        { command: `${runner} history-clean /tmp/plan.json --confirm DELETE` },
-        { permission_mode: 'plan' },
-      )
-    ).decision,
+    (await plan(`${runner} history-clean /tmp/plan.json --confirm DELETE`)).decision,
     'deny',
   );
 });
 
-test('an agent can leave a protected branch through cd and git -C spellings only', async (t) => {
+test('an agent leaves a protected branch through cd and git -C spellings', async (t) => {
   const root = fixture(t);
   execFileSync('git', ['checkout', '-q', '-b', 'main'], { cwd: root });
-  const other = mkdtempSync(join(tmpdir(), 'workflow-other-'));
-  t.after(() => rmSync(other, { recursive: true, force: true }));
-  execFileSync('git', ['init', '-q', '--initial-branch=main'], { cwd: other });
   const runner = `node ${quote(resolve(pluginRoot, 'bin/halvard.ts'))}`;
   const start = `${runner} task-start login 'Add login' --author claude --fix --small`;
-  // The fixture's files are untracked, which a new branch carries along unharmed.
   for (const command of [
     `cd ${quote(root)} && ${start}`,
     `git -C ${quote(root)} switch -c fix/login`,
@@ -231,20 +186,8 @@ test('an agent can leave a protected branch through cd and git -C spellings only
     );
   }
   for (const command of [
-    `cd ${quote(other)} && ${start}`,
-    `cd ${quote(root)} && ${start} --apply`,
-  ]) {
-    assert.equal(
-      (await call(root, 'claude', 'PreToolUse', 'Bash', { command })).decision,
-      'ask',
-      command,
-    );
-  }
-  for (const command of [
     `cd ${quote(root)} && touch new.txt`,
-    `git -C ${quote(other)} switch -c fix/login`,
-    `git -C ${quote(root)} checkout source.txt`,
-    `git -C ${quote(root)} commit -m change`,
+    `git -C ${quote(root)} checkout -- source.txt`,
     `git -C ${quote(root)} switch -c fix/login && touch new.txt`,
   ]) {
     assert.equal(
@@ -254,31 +197,31 @@ test('an agent can leave a protected branch through cd and git -C spellings only
     );
   }
   assert.equal(
+    (
+      await call(root, 'claude', 'PreToolUse', 'Bash', {
+        command: `git -C ${quote(root)} commit -m x`,
+      })
+    ).decision,
+    'ask',
+  );
+  assert.equal(
     (await call(root, 'claude', 'PreToolUse', 'Write', { file_path: 'new.txt', content: 'x' }))
       .decision,
     'deny',
   );
 });
 
-test('a protected branch allows reads anywhere, writes outside the project and trusted test runs', async (t) => {
-  const root = fixture(t, {
-    readCommands: [
-      {
-        prefix: ['uv', 'run', 'pytest'],
-        options: { '-q': 'flag' },
-        positionals: { min: 0, max: 0 },
-      },
-    ],
-  });
+test('a protected branch allows reads and refuses obvious shell writes', async (t) => {
+  const root = fixture(t);
   execFileSync('git', ['checkout', '-q', '-b', 'main'], { cwd: root });
   const other = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-other-')));
   t.after(() => rmSync(other, { recursive: true, force: true }));
   writeFileSync(join(other, 'SKILL.md'), 'skill\n');
   for (const command of [
     `cd ${quote(other)} && cat SKILL.md`,
-    `echo '- [Note](note.md) - hook' >> ${quote(other)}/MEMORY.md`,
+    'git status',
+    'npm test',
     `cd ${quote(realpathSync(root))} && git switch -c fix/login`,
-    'uv run pytest -q',
   ]) {
     assert.equal(
       (await call(root, 'claude', 'PreToolUse', 'Bash', { command })).decision,
@@ -287,29 +230,11 @@ test('a protected branch allows reads anywhere, writes outside the project and t
     );
   }
   for (const command of [
-    `echo note >> ${quote(other)}/MEMORY.md`,
-    `cd ${quote(other)} && cat SKILL.md`,
-  ]) {
-    assert.equal(
-      (await call(root, 'pi', 'PreToolUse', 'Bash', { command }, { permission_mode: 'plan' }))
-        .decision,
-      undefined,
-      command,
-    );
-  }
-  symlinkSync(realpathSync(root), join(other, 'into'));
-  symlinkSync(join(realpathSync(root), 'docs'), join(other, 'sub'));
-  symlinkSync(join(realpathSync(root), 'created.md'), join(other, 'dangling'));
-  execFileSync('git', ['init', '-q', join(root, 'vendor')]);
-  const workspace = realpathSync(process.env.HALVARD_WORKSPACE!);
-  for (const command of [
     'echo note >> source.txt',
-    `cd ${quote(other)} | echo note > source.txt`,
-    `cd ${quote(other)} && true & echo note > source.txt`,
-    `echo note > ${quote(other)}/into/source.txt`,
-    `echo note > ${quote(other)}/dangling`,
-    `echo note > ${quote(other)}/sub/../source.txt`,
-    `echo note > ${quote(workspace)}/login/claude-notes.md`,
+    'rm source.txt',
+    "sed -i 's/a/b/' source.txt",
+    'git add source.txt',
+    'cat source.txt | tee copy.txt',
   ]) {
     for (const extra of [{}, { permission_mode: 'plan' }]) {
       assert.equal(
@@ -319,62 +244,17 @@ test('a protected branch allows reads anywhere, writes outside the project and t
       );
     }
   }
-  // Unproven reads ask on the branch and stay denied in plan mode.
-  for (const command of [
-    `cd ${quote(other)} && git status`,
-    'uv run pytest -q --cache-clear',
-    'cd vendor && uv run pytest -q',
-  ]) {
-    assert.equal(
-      (await call(root, 'claude', 'PreToolUse', 'Bash', { command })).decision,
-      'ask',
-      command,
-    );
-    assert.equal(
-      (await call(root, 'claude', 'PreToolUse', 'Bash', { command }, { permission_mode: 'plan' }))
-        .decision,
-      'deny',
-      command,
-    );
-  }
-  assert.match(
-    (await call(root, 'claude', 'PreToolUse', 'Bash', { command: 'uv run cargoo-graph query x' }))
-      .reason!,
-    /readCommands/,
-  );
 });
 
-test('history runners work from protected-branch subdirectories without widening other runners', async (t) => {
-  for (const harness of ['claude', 'codex', 'pi']) {
-    {
-      const root = fixture(t);
-      execFileSync('git', ['checkout', '-q', '-b', 'main'], { cwd: root });
-      const sub = join(root, 'sub');
-      mkdirSync(sub);
-      const runner = `node ${quote(resolve(pluginRoot, 'bin/halvard.ts'))}`;
-      for (const cwd of [root, sub]) {
-        for (const verb of ['history-plan', 'history-digest']) {
-          assert.equal(
-            (
-              await call(
-                root,
-                harness,
-                'PreToolUse',
-                'Bash',
-                { command: `${runner} ${verb} --harness all` },
-                { cwd, permission_mode: 'plan' },
-              )
-            ).decision,
-            undefined,
-            `${harness} ${verb} ${cwd}`,
-          );
-        }
-        const command = `${runner} history-clean /tmp/plan.json --confirm DELETE`;
-        assert.equal(
-          (await call(root, harness, 'PreToolUse', 'Bash', { command }, { cwd })).decision,
-          'ask',
-          `${harness} ${cwd}`,
-        );
+test('history runners work from protected-branch subdirectories', async (t) => {
+  for (const harness of ['claude', 'codex']) {
+    const root = fixture(t);
+    execFileSync('git', ['checkout', '-q', '-b', 'main'], { cwd: root });
+    const sub = join(root, 'sub');
+    mkdirSync(sub);
+    const runner = `node ${quote(resolve(pluginRoot, 'bin/halvard.ts'))}`;
+    for (const cwd of [root, sub]) {
+      for (const verb of ['history-plan', 'history-digest']) {
         assert.equal(
           (
             await call(
@@ -382,104 +262,68 @@ test('history runners work from protected-branch subdirectories without widening
               harness,
               'PreToolUse',
               'Bash',
-              { command },
+              { command: `${runner} ${verb} --harness all` },
               { cwd, permission_mode: 'plan' },
             )
           ).decision,
+          undefined,
+          `${harness} ${verb} ${cwd}`,
+        );
+      }
+      const command = `${runner} history-clean /tmp/plan.json --confirm DELETE`;
+      assert.equal(
+        (await call(root, harness, 'PreToolUse', 'Bash', { command }, { cwd })).decision,
+        'ask',
+        `${harness} ${cwd}`,
+      );
+      assert.equal(
+        (
+          await call(
+            root,
+            harness,
+            'PreToolUse',
+            'Bash',
+            { command },
+            { cwd, permission_mode: 'plan' },
+          )
+        ).decision,
+        'deny',
+      );
+      const previous = process.env.HALVARD_REVIEW;
+      process.env.HALVARD_REVIEW = '1';
+      try {
+        assert.equal(
+          (await call(root, harness, 'PreToolUse', 'Bash', { command }, { cwd })).decision,
           'deny',
         );
-        const previous = process.env.HALVARD_REVIEW;
-        process.env.HALVARD_REVIEW = '1';
-        try {
-          assert.equal(
-            (await call(root, harness, 'PreToolUse', 'Bash', { command }, { cwd })).decision,
-            'deny',
-          );
-        } finally {
-          if (previous === undefined) {
-            delete process.env.HALVARD_REVIEW;
-          } else {
-            process.env.HALVARD_REVIEW = previous;
-          }
-        }
+      } finally {
+        if (previous === undefined) delete process.env.HALVARD_REVIEW;
+        else process.env.HALVARD_REVIEW = previous;
       }
-      assert.equal(
-        (
-          await call(
-            root,
-            harness,
-            'PreToolUse',
-            'Bash',
-            { command: `${runner} setup .` },
-            { cwd: sub, permission_mode: 'plan' },
-          )
-        ).decision,
-        'deny',
-      );
-      assert.equal(
-        (
-          await call(
-            root,
-            harness,
-            'PreToolUse',
-            'Bash',
-            { command: `${runner} setup .`, workdir: join(root, 'missing') },
-            { permission_mode: 'plan' },
-          )
-        ).decision,
-        'deny',
-      );
-      const key = sessionKey(root, harness, 'test-session');
-      assert.equal(
-        (
-          await call(
-            root,
-            harness,
-            'PreToolUse',
-            'Bash',
-            { command: `${runner} gate ${key}` },
-            { cwd: sub },
-          )
-        ).decision,
-        'ask',
-      );
-      assert.equal(
-        (await call(root, harness, 'PreToolUse', 'Bash', { command: `${runner} gate ${key}` }))
-          .decision,
-        undefined,
-      );
     }
   }
 });
 
-test('a review wrapper on a protected branch is recognised only with the session runner', async (t) => {
+test('a review wrapper on a protected branch runs as printed in session context', async (t) => {
   const root = realpathSync(
-    fixture(t, {
-      review: ['scripts/review.sh'],
-      workflow: { requireReview: true, reviewers: { codex: {} } },
-    }),
+    fixture(t, { review: ['scripts/review.sh'], workflow: { requireReview: true } }),
   );
   execFileSync('git', ['checkout', '-q', '-b', 'main'], { cwd: root });
   const key = sessionKey(root, 'claude', 'test-session');
-  const wrapper = (runner: string) =>
-    call(root, 'claude', 'PreToolUse', 'Bash', {
-      command: `REVIEW_GATE_SESSION=${key} ${runner}scripts/review.sh docs/tasks/task.md claude codex 1`,
-    });
   const runner = resolve(pluginRoot, 'bin/halvard.ts');
-  assert.equal((await wrapper('')).decision, undefined);
-  assert.equal((await wrapper(`HALVARD_RUNNER=${quote(runner)} `)).decision, undefined);
-  for (const path of ['scripts/review wrapper.sh', "scripts/review's.sh"]) {
-    const other = realpathSync(
-      fixture(t, {
-        review: [path],
-        workflow: { requireReview: true, reviewers: { codex: {} } },
-      }),
+  for (const prefix of ['', `HALVARD_RUNNER=${quote(runner)} `]) {
+    const command = `REVIEW_GATE_SESSION=${key} ${prefix}scripts/review.sh docs/tasks/task.md claude 1`;
+    assert.equal(
+      (await call(root, 'claude', 'PreToolUse', 'Bash', { command })).decision,
+      undefined,
     );
+  }
+  for (const path of ['scripts/review wrapper.sh', "scripts/review's.sh"]) {
+    const other = realpathSync(fixture(t, { review: [path], workflow: { requireReview: true } }));
     execFileSync('git', ['checkout', '-q', '-b', 'main'], { cwd: other });
     const printed = (await call(other, 'claude', 'SessionStart'))
       .context!.match(/Run independent review with: (.+)/)![1]!
       .replace('<task-file>', 'docs/tasks/task.md')
-      .replace('<reviewer>', 'codex')
       .replace('[round]', '1');
     assert.equal(
       (await call(other, 'claude', 'PreToolUse', 'Bash', { command: printed })).decision,
@@ -487,14 +331,11 @@ test('a review wrapper on a protected branch is recognised only with the session
       printed,
     );
   }
-  for (const other of ['/tmp/halvard.ts', `${runner}x`, '']) {
-    assert.equal((await wrapper(`HALVARD_RUNNER=${quote(other)} `)).decision, 'ask', other);
-  }
 });
 
 test('Git metadata writes require approval in every harness', async (t) => {
   const root = fixture(t);
-  for (const harness of ['pi', 'claude', 'codex']) {
+  for (const harness of ['claude', 'codex']) {
     for (const path of ['.git/config', '.git/hooks/pre-commit']) {
       const [tool, input] = writeInput(harness, path, 'unapproved code');
       assert.equal((await call(root, harness, 'PreToolUse', tool, input)).decision, 'ask');
@@ -502,35 +343,15 @@ test('Git metadata writes require approval in every harness', async (t) => {
   }
 });
 
-test('Pi approval covers one exact shipping operation, once', async (t) => {
-  const root = fixture(t);
-  const shell = { command: 'git push' };
-  const first = await call(root, 'pi', 'PreToolUse', 'bash', shell);
-  assert.equal(first.decision, 'ask');
-  // A session-wide approval is an ordinary prompt and authorizes nothing.
-  assert.deepEqual(
-    await call(root, 'pi', 'UserPromptSubmit', undefined, undefined, {
-      prompt: `approve halvard ${first.request} for this session`,
-    }),
-    {},
-  );
-  assert.equal((await call(root, 'pi', 'PreToolUse', 'bash', shell)).decision, 'ask');
-  const second = await call(root, 'pi', 'PreToolUse', 'bash', shell);
-  await call(root, 'pi', 'UserPromptSubmit', undefined, undefined, {
-    prompt: `approve halvard ${second.request}`,
-  });
-  assert.equal((await call(root, 'pi', 'PreToolUse', 'bash', shell)).decision, undefined);
-  assert.equal((await call(root, 'pi', 'PreToolUse', 'bash', shell)).decision, 'ask');
-});
-
-test('merging and deleting a merged branch on a protected branch ask instead of deny', async (t) => {
+test('merging and deleting branches on a protected branch ask; chained, they are refused', async (t) => {
   const root = fixture(t);
   execFileSync('git', ['checkout', '-q', '-b', 'main'], { cwd: root });
-  for (const harness of ['claude', 'codex', 'pi']) {
+  for (const harness of ['claude', 'codex']) {
     for (const command of [
       'git merge --ff-only feature/x',
       'git branch -d feature/x',
       'git branch -d feature/x feature/y fix/z',
+      'git branch -D feature/x',
     ]) {
       assert.equal(
         (await call(root, harness, 'PreToolUse', 'Bash', { command })).decision,
@@ -538,18 +359,14 @@ test('merging and deleting a merged branch on a protected branch ask instead of 
         `${harness}: ${command}`,
       );
     }
-    for (const command of [
-      'git branch -D feature/x',
-      'git branch -d feature/x -D feature/y',
-      'git branch -d -r origin/x',
-      'git branch -d feature/x && touch source.txt',
-    ]) {
-      assert.equal(
-        (await call(root, harness, 'PreToolUse', 'Bash', { command })).decision,
-        'deny',
-        `${harness}: ${command}`,
-      );
-    }
+    assert.equal(
+      (
+        await call(root, harness, 'PreToolUse', 'Bash', {
+          command: 'git branch -d feature/x && touch source.txt',
+        })
+      ).decision,
+      'deny',
+    );
   }
 });
 
@@ -600,23 +417,6 @@ test('a shipping command denied on a protected branch says how to run it', async
   assert.equal(
     (await bash('touch source.txt')).reason,
     'No work on protected branch main. Create a feature or fix branch first.',
-  );
-});
-
-test('Pi shipping on a protected branch gets only one-time approval', async (t) => {
-  const root = fixture(t);
-  execFileSync('git', ['checkout', '-q', '-b', 'main'], { cwd: root });
-  const push = await call(root, 'pi', 'PreToolUse', 'bash', { command: 'git push' });
-  assert.equal(push.decision, 'ask');
-  assert.deepEqual(
-    await call(root, 'pi', 'UserPromptSubmit', undefined, undefined, {
-      prompt: `approve halvard ${push.request} for this session`,
-    }),
-    {},
-  );
-  assert.equal(
-    (await call(root, 'pi', 'PreToolUse', 'bash', { command: 'git push' })).decision,
-    'ask',
   );
 });
 
@@ -682,7 +482,7 @@ test('an older state file with a bare approval grants nothing', async (t) => {
   const tool = 'Bash';
   const input = { command: 'git commit -m "notes"' };
   const asked = await call(root, 'codex', 'PreToolUse', tool, input);
-  const { withState } = await import('../core/state.ts');
+  const { withState } = await import('../src/state.ts');
   const key = sessionKey(realpathSync(root), 'codex', 'test-session');
   await withState(realpathSync(root), key, (state) => {
     state.approved = asked.request!;
@@ -692,7 +492,7 @@ test('an older state file with a bare approval grants nothing', async (t) => {
 
 test('Claude: the exact asked call reaching PostToolUse is logged as host-allowed', async (t) => {
   const root = fixture(t);
-  const { eventFile, readEvents, repoLogDirectory } = await import('../core/events.ts');
+  const { eventFile, readEvents, repoLogDirectory } = await import('../src/events.ts');
   const tool = 'Bash';
   const input = { command: 'git commit -m "notes"' };
   const asked = await call(root, 'claude', 'PreToolUse', tool, input, { tool_use_id: 'toolu_1' });
@@ -717,43 +517,6 @@ test('Claude: the exact asked call reaching PostToolUse is logged as host-allowe
   )!;
   assert.equal(ask.request, outcomes[0]!.request);
   assert.doesNotMatch(JSON.stringify(ask), /git commit/);
-});
-
-test('Pi dialog answers: Yes once approves one call; No and a dismissed dialog block', async (t) => {
-  const root = realpathSync(fixture(t));
-  const { answerDialog } = await import('../core/approval.ts');
-  const { loadProject } = await import('../core/project.ts');
-  const { eventFile, readEvents, repoLogDirectory } = await import('../core/events.ts');
-  const shell = { command: 'git commit -m x' };
-  const ask = () => call(root, 'pi', 'PreToolUse', 'bash', shell);
-  const answer = async (choice: 'approve' | 'reject' | 'cancel') => {
-    const asked = await ask();
-    assert.equal(asked.decision, 'ask');
-    return answerDialog(
-      loadProject(root),
-      'pi',
-      asked.session!,
-      asked.request!,
-      choice,
-      'pi-dialog',
-    );
-  };
-  assert.equal((await answer('reject')).outcome, 'rejected');
-  assert.equal((await answer('cancel')).outcome, 'cancelled');
-  assert.equal((await ask()).decision, 'ask');
-  assert.equal((await answer('approve')).outcome, 'approved');
-  assert.equal((await ask()).decision, undefined);
-  assert.equal((await ask()).decision, 'ask');
-  assert.deepEqual(
-    readEvents(eventFile(repoLogDirectory(root), null))
-      .filter((event) => event.kind === 'outcome')
-      .map((event) => [event.outcome, event.via]),
-    [
-      ['rejected', 'pi-dialog'],
-      ['cancelled', 'pi-dialog'],
-      ['approved', 'pi-dialog'],
-    ],
-  );
 });
 
 test('Claude: a host-allowed request is finished and cannot be approved afterwards', async (t) => {

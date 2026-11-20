@@ -6,11 +6,11 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { handle } from '../core/runtime.ts';
-import { repoLogDirectory, teamMarkerFile, teamOnBranch } from '../core/events.ts';
-import { startTask } from '../core/workflow/tasks.ts';
-import { runGate } from '../core/workflow/gate.ts';
-import { sessionKey } from '../core/state.ts';
+import { handle } from '../src/hook/handle.ts';
+import { repoLogDirectory, teamMarkerFile, teamOnBranch } from '../src/events.ts';
+import { startTask } from '../src/workflow/tasks.ts';
+import { runGate } from '../src/workflow/gate.ts';
+import { sessionKey } from '../src/state.ts';
 
 function fixture(t: TestContext, team: object | null = defaultTeam) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-team-guard-')));
@@ -20,7 +20,6 @@ function fixture(t: TestContext, team: object | null = defaultTeam) {
     join(root, '.halvard.json'),
     JSON.stringify({
       gate: [process.execPath, '-e', 'process.exit(0)'],
-      workflow: { reviewers: { claude: {}, codex: {}, grok: {} } },
       ...(team ? { team } : {}),
     }),
   );
@@ -33,45 +32,49 @@ function fixture(t: TestContext, team: object | null = defaultTeam) {
   return root;
 }
 
-const defaultTeam = { lead: 'claude', dev: 'codex', reviewer: 'grok', investigator: 'pi' };
+const defaultTeam = { lead: 'claude', dev: 'codex', reviewer: 'claude' };
 
-const write = (root: string, harness: string, file: string, content = 'x') =>
-  handle(harness, {
-    cwd: root,
-    session_id: `${harness}-session`,
-    hook_event_name: 'PreToolUse',
-    tool_name: harness === 'pi' ? 'write' : harness === 'codex' ? 'apply_patch' : 'Write',
-    tool_input:
-      harness === 'pi'
-        ? { path: file, content }
-        : harness === 'codex'
+// The pane role comes from HALVARD_ROLE, which Herdr sets where it starts the pane.
+async function write(root: string, harness: string, file: string, content = 'x', role?: string) {
+  if (role) process.env.HALVARD_ROLE = role;
+  try {
+    return await handle(harness, {
+      cwd: root,
+      session_id: role ? `${harness}-${role}-session` : `${harness}-session`,
+      hook_event_name: 'PreToolUse',
+      tool_name: harness === 'codex' ? 'apply_patch' : 'Write',
+      tool_input:
+        harness === 'codex'
           ? { command: `*** Begin Patch\n*** Add File: ${file}\n+${content}\n*** End Patch` }
           : { file_path: file, content },
-  });
+    });
+  } finally {
+    delete process.env.HALVARD_ROLE;
+  }
+}
 
 test('in a team task only the dev changes repository files', async (t) => {
   const root = fixture(t);
   startTask(root, { id: 'feature', title: 'Feature', author: 'codex', team: true });
   assert.equal((await write(root, 'codex', 'src/a.ts')).decision, undefined);
-  for (const [harness, role] of [
-    ['claude', 'lead'],
-    ['grok', 'reviewer'],
-    ['pi', 'investigator'],
-  ]) {
-    const result = await write(root, harness!, 'src/a.ts');
-    assert.equal(result.decision, 'deny', harness);
-    assert.match(result.reason!, new RegExp(`${harness} is the ${role}; only the dev \\(codex\\)`));
+  for (const role of ['lead', 'reviewer']) {
+    const result = await write(root, 'claude', 'src/a.ts', 'x', role);
+    assert.equal(result.decision, 'deny', role);
+    assert.match(result.reason!, new RegExp(`You are the ${role}`));
   }
+  // Without a pane role, a harness that is not the dev's counts as the lead.
+  assert.match((await write(root, 'claude', 'src/a.ts')).reason!, /You are the lead/);
+  // A dev pane may write even when its harness is not the saved dev.
+  assert.equal((await write(root, 'claude', 'src/a.ts', 'x', 'dev')).decision, undefined);
 });
 
-test('the lead edits task notes; the reviewer and investigator do not', async (t) => {
+test('the lead edits task notes; the reviewer does not', async (t) => {
   const root = fixture(t);
   startTask(root, { id: 'notes', title: 'Notes', author: 'codex', team: true });
   const task = 'docs/tasks/notes.md';
   const content = readFileSync(join(root, task), 'utf8').replace('None yet.', 'A decision.');
   assert.equal((await write(root, 'claude', task, content)).decision, undefined);
-  assert.equal((await write(root, 'grok', task, content)).decision, 'deny');
-  assert.equal((await write(root, 'pi', task, content)).decision, 'deny');
+  assert.equal((await write(root, 'claude', task, content, 'reviewer')).decision, 'deny');
 });
 
 test('a solo task with the same harnesses is unaffected', async (t) => {
@@ -104,14 +107,12 @@ test('agents cannot edit the team marker', async (t) => {
   assert.match(result.reason!, /Halvard's own data/);
 });
 
-test('an investigator who is also the dev is not restricted', async (t) => {
-  const root = fixture(t, {
-    lead: 'claude',
-    dev: 'codex',
-    reviewer: 'grok',
-    investigator: 'codex',
-  });
+test('a lead and dev on one harness: the pane role decides', async (t) => {
+  const root = fixture(t, { lead: 'codex', dev: 'codex', reviewer: 'claude' });
   startTask(root, { id: 'both', title: 'Both', author: 'codex', team: true });
+  assert.equal((await write(root, 'codex', 'src/a.ts', 'x', 'dev')).decision, undefined);
+  assert.equal((await write(root, 'codex', 'src/a.ts', 'x', 'lead')).decision, 'deny');
+  // Without a pane role the dev's harness is taken for the dev.
   assert.equal((await write(root, 'codex', 'src/a.ts')).decision, undefined);
 });
 
@@ -193,7 +194,7 @@ test('marking a team task done removes its marker', async (t) => {
     join(root, '.halvard.json'),
     JSON.stringify({
       ...JSON.parse(readFileSync(join(root, '.halvard.json'), 'utf8')),
-      workflow: { reviewers: { claude: {}, codex: {}, grok: {} }, requireReview: false },
+      workflow: { requireReview: false },
     }),
   );
   execFileSync('git', ['commit', '-qam', 'no review', '--author', 'F <f@example.invalid>'], {
@@ -207,6 +208,7 @@ test('marking a team task done removes its marker', async (t) => {
     '**Status:** open.',
     '**Status:** done.',
   );
-  assert.equal((await write(root, 'claude', task, done)).decision, undefined);
+  const result = await write(root, 'claude', task, done);
+  assert.equal(result.decision, undefined, result.reason);
   assert.equal(teamOnBranch(root, 'feature/finish'), null);
 });

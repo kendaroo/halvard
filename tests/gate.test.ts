@@ -13,11 +13,11 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { pluginRoot, quote } from '../core/shared/plugin.ts';
-import { runGate } from '../core/workflow/gate.ts';
-import { sessionKey, fingerprint, withState } from '../core/state.ts';
-import { loadProject } from '../core/project.ts';
-import { startTask } from '../core/workflow/tasks.ts';
+import { pluginRoot, quote } from '../src/plugin.ts';
+import { runGate } from '../src/workflow/gate.ts';
+import { sessionKey, fingerprint, withState } from '../src/state.ts';
+import { loadProject } from '../src/project/project.ts';
+import { startTask } from '../src/workflow/tasks.ts';
 import { fixture, call } from './hook-fixture.ts';
 
 test('failed and source-mutating gates never grant a receipt', async (t) => {

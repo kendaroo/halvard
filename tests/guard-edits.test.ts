@@ -1,4 +1,4 @@
-import type { ToolInput } from '../core/types.ts';
+import type { ToolInput } from '../src/types.ts';
 import './environment.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -6,20 +6,25 @@ import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { runGate } from '../core/workflow/gate.ts';
-import { sessionKey } from '../core/state.ts';
+import { runGate } from '../src/workflow/gate.ts';
+import { sessionKey } from '../src/state.ts';
 import { fixture, call, writeInput } from './hook-fixture.ts';
 
-for (const harness of ['pi', 'claude', 'codex']) {
-  test(`${harness}: branch and plan modes fail closed for unknown tools`, async (t) => {
+for (const harness of ['claude', 'codex']) {
+  test(`${harness}: main refuses edits and plan mode refuses unknown tools`, async (t) => {
     const root = fixture(t);
     execFileSync('git', ['checkout', '-q', '-b', 'main'], { cwd: root });
     const [tool, input] = writeInput(harness, 'new.txt', 'hello');
     assert.equal((await call(root, harness, 'PreToolUse', tool, input)).decision, 'deny');
+    // On main the guard refuses obvious shell writes; other commands are the git hooks' job.
+    assert.equal(
+      (await call(root, harness, 'PreToolUse', 'Bash', { command: 'echo x > new.txt' })).decision,
+      'deny',
+    );
     assert.equal(
       (await call(root, harness, 'PreToolUse', 'Bash', { command: 'python3 -c "print(1)"' }))
         .decision,
-      'ask',
+      undefined,
     );
     assert.equal(
       (await call(root, harness, 'PreToolUse', 'Bash', { command: 'git checkout -b feature/new' }))
@@ -111,7 +116,7 @@ for (const harness of ['pi', 'claude', 'codex']) {
   });
 }
 
-for (const harness of ['pi', 'claude', 'codex']) {
+for (const harness of ['claude', 'codex']) {
   test(`${harness}: moving an example marker into task status still requires completion checks`, async (t) => {
     const root = fixture(t, { workflow: { requireReview: true } });
     const before = '**Status:** open.\n\nExample: **Status:** done.\n';
@@ -137,7 +142,7 @@ for (const harness of ['pi', 'claude', 'codex']) {
   });
 }
 
-for (const harness of ['pi', 'claude', 'codex']) {
+for (const harness of ['claude', 'codex']) {
   test(`${harness}: newly added inline completion markers still require completion checks`, async (t) => {
     const before = '**Status:** open.\n';
     for (const line of ['> **Status:** done.', 'Overall: **Status:** done.']) {
@@ -213,8 +218,12 @@ test('path traversal, escaping symlinks and mixed patches cannot bypass guards',
   symlinkSync(outside, join(root, 'escape'));
   // Literal paths outside the project belong to the harness's own permissions.
   assert.equal(
-    (await call(root, 'pi', 'PreToolUse', 'write', { path: '../outside.txt', content: 'x' }))
-      .decision,
+    (
+      await call(root, 'claude', 'PreToolUse', 'Write', {
+        file_path: '../outside.txt',
+        content: 'x',
+      })
+    ).decision,
     undefined,
   );
   await assert.rejects(
@@ -249,7 +258,6 @@ test('path traversal, escaping symlinks and mixed patches cannot bypass guards',
 test('native edits preview full contents and post hooks accept already-applied edits', async (t) => {
   const root = fixture(t);
   for (const [harness, tool, input] of [
-    ['pi', 'edit', { path: 'source.txt', oldText: 'original', newText: 'updated' }],
     [
       'claude',
       'MultiEdit',
@@ -273,7 +281,7 @@ test('native edits preview full contents and post hooks accept already-applied e
 });
 
 test('patch previews honor anchors, EOF, original-file chunks and append-only updates', async (t) => {
-  const { previewPatch } = await import('../core/guard/tools.ts');
+  const { previewPatch } = await import('../src/hook/tools.ts');
   const root = realpathSync(fixture(t));
   writeFileSync(join(root, 'source.txt'), 'first\nrepeat\nsecond\nrepeat\n');
   const preview = (body: string) =>
@@ -333,7 +341,7 @@ test('Claude planning controls and discovery work; plan mode refuses editing del
 test('hooks outside any repository or configuration make no decision', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'workflow-norepo-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const harness of ['pi', 'claude', 'codex']) {
+  for (const harness of ['claude', 'codex']) {
     const [tool, input] = writeInput(harness, 'new.txt', 'hello');
     assert.deepEqual(await call(dir, harness, 'PreToolUse', tool, input), {});
     assert.deepEqual(await call(dir, harness, 'SessionStart'), {});
@@ -347,7 +355,6 @@ test('writes to absolute paths outside the project are left to the harness, even
   execFileSync('git', ['checkout', '-q', '-b', 'main'], { cwd: root });
   for (const [tool, input] of [
     ['Write', { file_path: join(outside, 'plan.md'), content: 'plan' }],
-    ['write', { path: join(outside, 'memory.md'), content: 'note' }],
   ] as [string, ToolInput][]) {
     assert.equal((await call(root, 'claude', 'PreToolUse', tool, input)).decision, undefined);
     assert.equal(
@@ -385,8 +392,8 @@ test('questions, tool discovery and read-only subagents work in plan mode; any s
   assert.equal((await call(root, 'claude', 'PreToolUse', 'Agent', general)).decision, undefined);
 });
 
-test('MCP tools pass to host permissions and readOnlyTools patterns are reads', async (t) => {
-  const root = fixture(t, { readOnlyTools: ['custom_look*'] });
+test('MCP and unknown tools pass to host permissions outside read-only sessions', async (t) => {
+  const root = fixture(t);
   execFileSync('git', ['checkout', '-q', '-b', 'main'], { cwd: root });
   const tool = 'mcp__plugin_example-workspace_azure-devops__repo_pull_request';
   assert.equal(
@@ -407,15 +414,14 @@ test('MCP tools pass to host permissions and readOnlyTools patterns are reads', 
     undefined,
   );
   assert.equal((await call(root, 'claude', 'PreToolUse', 'custom_lookup', {})).decision, undefined);
-  // An unknown tool is not a proven read: it asks on a protected branch.
-  assert.equal((await call(root, 'claude', 'PreToolUse', 'custom_write', {})).decision, 'ask');
+  assert.equal((await call(root, 'claude', 'PreToolUse', 'custom_write', {})).decision, undefined);
 });
 
 test('scripts handed to an interpreter by the gate are protected', async (t) => {
   const root = fixture(t, { gate: ['node', 'scripts/check.ts'] });
   mkdirSync(join(root, 'scripts'));
   writeFileSync(join(root, 'scripts/check.ts'), 'process.exit(0);\n');
-  for (const harness of ['pi', 'claude', 'codex']) {
+  for (const harness of ['claude', 'codex']) {
     const [tool, input] = writeInput(harness, 'scripts/check.ts', 'process.exit(0);\n');
     assert.equal((await call(root, harness, 'PreToolUse', tool, input)).decision, 'ask', harness);
     const [other, otherInput] = writeInput(harness, 'scripts/other.ts', 'x');
@@ -423,7 +429,7 @@ test('scripts handed to an interpreter by the gate are protected', async (t) => 
   }
 });
 
-for (const harness of ['pi', 'claude', 'codex']) {
+for (const harness of ['claude', 'codex']) {
   test(`${harness}: dangling symlinks are judged by the file they would create`, async (t) => {
     const root = fixture(t);
     const outside = mkdtempSync(join(tmpdir(), 'workflow-dangling-'));

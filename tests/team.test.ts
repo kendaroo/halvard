@@ -7,9 +7,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { teamConfig } from '../core/config/team.ts';
-import { loadProject } from '../core/project.ts';
-import { handle } from '../core/runtime.ts';
+import { teamConfig } from '../src/project/config.ts';
+import { loadProject } from '../src/project/project.ts';
+import { handle } from '../src/hook/handle.ts';
 
 const runner = fileURLToPath(new URL('../bin/halvard.ts', import.meta.url));
 
@@ -30,26 +30,32 @@ function repo(t: TestContext, config: unknown = { version: 1, gate: ['true'] }) 
 const halvard = (root: string, ...args: string[]) =>
   spawnSync(process.execPath, [runner, ...args], { cwd: root, encoding: 'utf8' });
 
-test('a team names three different-enough harnesses and an optional investigator', () => {
-  assert.deepEqual(teamConfig({ lead: 'claude', dev: 'cursor', reviewer: 'grok' }), {
+test('a team has three roles over two harnesses, and the dev never reviews', () => {
+  assert.deepEqual(teamConfig({ lead: 'claude', dev: 'codex', reviewer: 'claude' }), {
     lead: 'claude',
-    dev: 'cursor',
-    reviewer: 'grok',
-    investigator: null,
+    dev: 'codex',
+    reviewer: 'claude',
     monitor: { watch: true, nudge: true, approve: 'reads-edits-gate' },
   });
-  // The lead may review: it did not write the change.
-  assert.equal(teamConfig({ lead: 'pi', dev: 'codex', reviewer: 'pi' }).reviewer, 'pi');
+  // A saved team from an older version still loads; its investigator is ignored.
+  assert.equal(
+    'investigator' in
+      teamConfig({ lead: 'claude', dev: 'codex', reviewer: 'claude', investigator: null }),
+    false,
+  );
+  // The lead may develop too, while the other harness reviews.
+  assert.equal(teamConfig({ lead: 'codex', dev: 'codex', reviewer: 'claude' }).dev, 'codex');
   for (const [team, message] of [
-    [{ lead: 'claude', dev: 'claude', reviewer: 'pi' }, /lead and dev must be different/],
     [{ lead: 'claude', dev: 'codex', reviewer: 'codex' }, /reviewer must not be the dev/],
-    [{ lead: 'claude', dev: 'codex', reviewer: 'ollama' }, /team reviewer must be/],
+    [{ lead: 'claude', dev: 'codex', reviewer: 'pi' }, /team reviewer must be/],
     [{ lead: 'claude', dev: 'codex' }, /team reviewer must be/],
-    [{ lead: 'claude', dev: 'codex', reviewer: 'pi', investigator: 'gpt' }, /investigator/],
-    [{ lead: 'claude', dev: 'codex', reviewer: 'pi', size: 3 }, /unknown team option: size/],
-    [{ lead: 'claude', dev: 'codex', reviewer: 'pi', monitor: 'on' }, /monitor must be an object/],
+    [{ lead: 'claude', dev: 'codex', reviewer: 'claude', size: 3 }, /unknown team option: size/],
     [
-      { lead: 'claude', dev: 'codex', reviewer: 'pi', monitor: { approve: 'all' } },
+      { lead: 'claude', dev: 'codex', reviewer: 'claude', monitor: 'on' },
+      /monitor must be an object/,
+    ],
+    [
+      { lead: 'claude', dev: 'codex', reviewer: 'claude', monitor: { approve: 'all' } },
       /reads-edits-gate or none/,
     ],
   ] as const) {
@@ -69,9 +75,7 @@ test('team set saves the team, keeps other settings and is shown back', (t) => {
     '--dev',
     'codex',
     '--reviewer',
-    'grok',
-    '--investigator',
-    'pi',
+    'claude',
     '--nudge',
     'off',
   );
@@ -84,29 +88,27 @@ test('team set saves the team, keeps other settings and is shown back', (t) => {
   assert.deepEqual(saved.team, {
     lead: 'claude',
     dev: 'codex',
-    reviewer: 'grok',
-    investigator: 'pi',
+    reviewer: 'claude',
     monitor: { watch: true, nudge: false, approve: 'reads-edits-gate' },
   });
   // A later change names only what changes.
-  const swap = halvard(root, 'team', 'set', '--dev', 'cursor', '--investigator', 'none');
+  const swap = halvard(root, 'team', 'set', '--dev', 'claude', '--reviewer', 'codex');
   assert.equal(swap.status, 0, swap.stderr);
   assert.deepEqual(loadProject(root).config.team, {
     lead: 'claude',
-    dev: 'cursor',
-    reviewer: 'grok',
-    investigator: null,
+    dev: 'claude',
+    reviewer: 'codex',
     monitor: { watch: true, nudge: false, approve: 'reads-edits-gate' },
   });
-  const invalid = halvard(root, 'team', 'set', '--reviewer', 'cursor');
+  const invalid = halvard(root, 'team', 'set', '--reviewer', 'claude');
   assert.equal(invalid.status, 1);
   assert.match(invalid.stderr, /reviewer must not be the dev/);
-  assert.equal(loadProject(root).config.team!.reviewer, 'grok');
+  assert.equal(loadProject(root).config.team!.reviewer, 'codex');
 });
 
 test('an invalid saved team stops the configuration from loading', (t) => {
-  const root = repo(t, { version: 1, team: { lead: 'claude', dev: 'claude', reviewer: 'pi' } });
-  assert.throws(() => loadProject(root), /lead and dev must be different/);
+  const root = repo(t, { version: 1, team: { lead: 'claude', dev: 'claude', reviewer: 'claude' } });
+  assert.throws(() => loadProject(root), /reviewer must not be the dev/);
 });
 
 test('the guard reads team show freely and asks before team set', async (t) => {
@@ -120,7 +122,7 @@ test('the guard reads team show freely and asks before team set', async (t) => {
       tool_input: { command },
     });
   assert.deepEqual(await call(`node ${runner} team show`), {});
-  const set = await call(`node ${runner} team set --lead claude --dev codex --reviewer pi`);
+  const set = await call(`node ${runner} team set --lead claude --dev codex --reviewer claude`);
   assert.equal(set.decision, 'ask');
   assert.match(set.reason!, /changes the team/);
 });

@@ -4,8 +4,8 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { pluginRoot } from '../core/shared/plugin.ts';
-import { sessionKey, fingerprint, stateDirectory, withState } from '../core/state.ts';
+import { pluginRoot } from '../src/plugin.ts';
+import { sessionKey, fingerprint, stateDirectory, withState } from '../src/state.ts';
 import { fixture } from './hook-fixture.ts';
 
 test('worktree fingerprint includes untracked files, executable mode, index and branch', (t) => {
@@ -23,8 +23,8 @@ test('worktree fingerprint includes untracked files, executable mode, index and 
 
 test('concurrent state updates are serialized, and hostile session IDs do not collide', async (t) => {
   const root = fixture(t);
-  const key = sessionKey(root, 'pi', 'a/b');
-  assert.notEqual(key, sessionKey(root, 'pi', 'ab'));
+  const key = sessionKey(root, 'codex', 'a/b');
+  assert.notEqual(key, sessionKey(root, 'codex', 'ab'));
   await Promise.all(
     Array.from({ length: 20 }, () =>
       withState(root, key, (state) => {
@@ -50,7 +50,7 @@ test('a state lock left by a dead process is reclaimed and a live owner still bl
   rmSync(lock);
   // Racing processes reclaim the stale lock once and never overlap: no update is lost.
   writeFileSync(lock, dead);
-  const script = `import { withState } from ${JSON.stringify(resolve(pluginRoot, 'core/state.ts'))};
+  const script = `import { withState } from ${JSON.stringify(resolve(pluginRoot, 'src/state.ts'))};
 for (let i = 0; i < 10; i++) await withState(${JSON.stringify(root)}, '${key}', async state => { const seen = state.revision; await new Promise(r => setTimeout(r, 1)); state.revision = seen + 1; });`;
   const runs = Array.from(
     { length: 5 },

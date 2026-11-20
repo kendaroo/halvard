@@ -1,7 +1,8 @@
 // Opens the "hall" tab for the team saved in a repository's .halvard.json:
-//   lead         | dev
-//   investigator | reviewer      (the investigator's corner only when configured)
-// Each pane starts its harness. run() returns nothing and the new pane reaches panes()
+//   lead | dev
+//        | reviewer
+// Each pane starts its harness with HALVARD_ROLE set, so Halvard knows the pane's role even
+// when one harness fills two roles. run() returns nothing and the new pane reaches panes()
 // only on a later frame, so the summon waits for a pane that was not there before.
 // pane.split takes no argv, so each split focuses its neighbour, waits until it has focus,
 // and uses terminal.open with a place. Pane roles go to shared "halvard.roles" for the pane
@@ -10,8 +11,7 @@
 import { focused, panes, readTextFile, run, setShared, shared } from "herdr";
 import { validTeam } from "./rules.js";
 
-// Cursor's terminal agent is cursor-agent; the other harnesses run under their own name.
-const command = (harness) => (harness === "cursor" ? "cursor-agent" : harness);
+const argv = (role, harness) => ["env", `HALVARD_ROLE=${role}`, harness];
 
 export const TEAM_HELP = "halvard team set --lead <harness> --dev <harness> --reviewer <harness>";
 
@@ -65,31 +65,28 @@ export async function summon(root, cx) {
     );
   };
   let hall = null;
-  const split = async (pane, place, harness) => {
+  const split = async (pane, place, role, harness) => {
     run("pane.focus", { pane });
     if (!(await waitFor(() => focused()?.pane === pane))) return null;
-    return newPane("terminal.open", { argv: [command(harness)], folder: root, place }, hall);
+    return newPane("terminal.open", { argv: argv(role, harness), folder: root, place }, hall);
   };
 
-  const lead = await newPane("tab.new", { name: "hall", folder: root, argv: [command(team.lead)] }, null);
-  if (!lead) return `Herdr did not open the hall tab. Is ${command(team.lead)} installed and on PATH?`;
+  const lead = await newPane("tab.new", { name: "hall", folder: root, argv: argv("lead", team.lead) }, null);
+  if (!lead) return `Herdr did not open the hall tab. Is ${team.lead} installed and on PATH?`;
   hall = panes().find((p) => p.pane === lead)?.tab ?? null;
   roles[lead] = "lead";
-  const dev = await split(lead, "right", team.dev);
+  const dev = await split(lead, "right", "dev", team.dev);
   if (dev) roles[dev] = "dev";
-  const reviewer = dev && (await split(dev, "down", team.reviewer));
+  const reviewer = dev && (await split(dev, "down", "reviewer", team.reviewer));
   if (reviewer) roles[reviewer] = "reviewer";
-  const investigator = team.investigator && (await split(lead, "down", team.investigator));
-  if (investigator) roles[investigator] = "investigator";
   setShared("halvard.roles", roles);
   run("pane.focus", { pane: lead });
 
   const missing = [
     ["dev", team.dev, dev],
     ["reviewer", team.reviewer, reviewer],
-    ["investigator", team.investigator, investigator],
-  ].filter(([, harness, pane]) => harness && !pane);
+  ].filter(([, , pane]) => !pane);
   if (!missing.length) return null;
-  const names = missing.map(([role, harness]) => `the ${role} (${command(harness)})`).join(", ");
+  const names = missing.map(([role, harness]) => `the ${role} (${harness})`).join(", ");
   return `Herdr did not open ${names}. Check that each is installed and on PATH.`;
 }

@@ -22,13 +22,13 @@ import {
   bootstrapReport,
   parseRecord,
   stacksDirectory,
-} from '../core/setup/bootstrap.ts';
-import { flowConfig } from '../core/config/workflow.ts';
-import { git, loadProject } from '../core/project.ts';
-import { proposeSetup } from '../core/setup/setup.ts';
-import { doctor } from '../core/setup/doctor.ts';
-import { handle } from '../core/runtime.ts';
-import { pluginRoot, quote } from '../core/shared/plugin.ts';
+} from '../src/setup/bootstrap.ts';
+import { flowConfig } from '../src/project/config.ts';
+import { git, loadProject } from '../src/project/project.ts';
+import { proposeSetup } from '../src/setup/setup.ts';
+import { doctor } from '../src/setup/doctor.ts';
+import { handle } from '../src/hook/handle.ts';
+import { pluginRoot, quote } from '../src/plugin.ts';
 
 const commit = (root: string) =>
   git(root, [
@@ -499,7 +499,7 @@ test('bootstrap reads on protected branches and bootstrap-apply does not', async
 });
 
 test('the bootstrap engine and skill name no framework or library', () => {
-  const sources = ['../core/setup/bootstrap.ts', '../skills/halvard-bootstrap/SKILL.md'].map(
+  const sources = ['../src/setup/bootstrap.ts', '../skills/halvard-bootstrap/SKILL.md'].map(
     (path) => readFileSync(new URL(path, import.meta.url), 'utf8').toLowerCase(),
   );
   const names = [

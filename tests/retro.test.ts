@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
-import { retroEvents } from '../core/workflow/retro.ts';
+import { retroEvents } from '../src/extras/retro.ts';
 
 const request = 'a'.repeat(64);
 const protectedBranch = 'No work on protected branch main. Create a feature or fix branch first.';
@@ -19,9 +19,9 @@ function fixture(t: TestContext) {
   mkdirSync(root);
   execFileSync('git', ['init', '-q', '--initial-branch=feature/demo'], { cwd: root });
   writeFileSync(join(root, '.halvard.json'), JSON.stringify({ version: 1 }));
-  const keys = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'HALVARD_WORKSPACE'];
+  const keys = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'HALVARD_WORKSPACE'];
   const previous = keys.map((key) => process.env[key]);
-  const values = ['.claude', '.codex', '.pi/agent', '.halvard'].map((dir) => join(home, dir));
+  const values = ['.claude', '.codex', '.halvard'].map((dir) => join(home, dir));
   keys.forEach((key, i) => (process.env[key] = values[i]));
   t.after(() => {
     keys.forEach((key, i) => {
@@ -211,21 +211,6 @@ test('retro counts each harness hook denial and ignores the same text elsewhere'
       },
     ]),
   );
-  const pi = (text: string, isError: boolean, timestamp: string) => ({
-    type: 'message',
-    timestamp,
-    message: { role: 'toolResult', content: [{ type: 'text', text }], isError },
-  });
-  put(
-    '.pi/agent/sessions/--repo--/pi-1.jsonl',
-    jsonl([
-      { type: 'session', id: 'pi-1', timestamp: at(0), cwd: root },
-      pi(`halvard blocked: ${protectedBranch}`, true, at(1)),
-      pi(`halvard blocked: ${shipping}\nSend: approve halvard ${request}`, true, at(2)),
-      pi(`halvard blocked: ${protectedBranch}`, false, at(3)),
-      pi(protectedBranch, true, at(4)),
-    ]),
-  );
   const retro = await retroEvents(root, 'demo');
   const empty = {
     denials: [],
@@ -254,12 +239,6 @@ test('retro counts each harness hook denial and ignores the same text elsewhere'
       asks: [{ reason: shipping, count: 1 }],
       approvals: 1,
       gatePasses: 1,
-    },
-    pi: {
-      ...empty,
-      sessions: ['pi-1'],
-      denials: [{ reason: protectedBranch, count: 1 }],
-      asks: [{ reason: shipping, count: 1 }],
     },
   });
   const output = JSON.stringify(retro);
@@ -314,20 +293,20 @@ test('retro includes records by their own time even when the transcript file is 
   const { root, put, jsonl, at } = fixture(t);
   // A restored or copied transcript can keep an mtime from before the task began.
   put(
-    '.pi/agent/sessions/--repo--/restored.jsonl',
+    '.codex/sessions/2026/rollout-restored.jsonl',
     jsonl([
-      { type: 'session', id: 'pi-restored', timestamp: at(0), cwd: root },
+      { type: 'session_meta', timestamp: at(0), payload: { id: 'codex-restored', cwd: root } },
       {
-        type: 'message',
+        type: 'event_msg',
         timestamp: at(1),
-        message: { role: 'user', content: [{ type: 'text', text: `approve halvard ${request}` }] },
+        payload: { type: 'user_message', message: `approve halvard ${request}` },
       },
     ]),
     Date.now() - 24 * 60 * 60 * 1000,
   );
   const retro = await retroEvents(root, 'demo');
-  assert.deepEqual(retro.events.pi!.sessions, ['pi-restored']);
-  assert.equal(retro.events.pi!.approvals, 1);
+  assert.deepEqual(retro.events.codex!.sessions, ['codex-restored']);
+  assert.equal(retro.events.codex!.approvals, 1);
 });
 
 test('retro refuses a missing workspace, a foreign one and an invalid task id', async (t) => {

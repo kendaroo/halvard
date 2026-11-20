@@ -7,11 +7,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
-import { approvalServer, dialogBlocked } from '../core/approval-mcp.ts';
-import { eventFile, readEvents, repoLogDirectory } from '../core/events.ts';
-import { pluginRoot } from '../core/shared/plugin.ts';
-import { APPROVAL_TOOL } from '../core/types.ts';
-import { hookOutput } from '../core/harnesses/index.ts';
+import { approvalServer, dialogBlocked } from '../src/hook/approval-mcp.ts';
+import { eventFile, readEvents, repoLogDirectory } from '../src/events.ts';
+import { pluginRoot } from '../src/plugin.ts';
+import { APPROVAL_TOOL } from '../src/types.ts';
+import { driver } from '../src/harness/index.ts';
 import { call, fixture } from './hook-fixture.ts';
 
 const commit = ['Bash', { command: 'git commit -m "Add notes"' }] as const;
@@ -89,12 +89,12 @@ const outcomes = (root: string) =>
 test('the Codex denial names the dialog tool and keeps the text approval', async (t) => {
   const root = fixture(t);
   const result = await call(root, 'codex', 'PreToolUse', ...commit);
-  const output = hookOutput('codex', 'PreToolUse', result).hookSpecificOutput!;
+  const output = driver('codex').output('PreToolUse', result).hookSpecificOutput!;
   assert.equal(output.permissionDecision, 'deny');
   assert.match(output.permissionDecisionReason!, new RegExp(`call the ${APPROVAL_TOOL} tool`));
   assert.match(output.permissionDecisionReason!, /approve halvard [a-f0-9]{64}/);
   // Claude still gets its native ask with the text approval only.
-  const claude = hookOutput('claude', 'PreToolUse', result).hookSpecificOutput!;
+  const claude = driver('claude').output('PreToolUse', result).hookSpecificOutput!;
   assert.equal(claude.permissionDecision, 'ask');
   assert.doesNotMatch(claude.permissionDecisionReason!, new RegExp(APPROVAL_TOOL));
 });
@@ -419,7 +419,7 @@ test('an agent cannot start the approval server or import the approval module', 
     `node ${server} < /tmp/in.jsonl`,
     `(printf x; sleep 1) | node ${server}`,
     `HALVARD_APPROVAL_HOST=codex node ${server}`,
-    `node -e "import('${join(pluginRoot, 'core/approval.ts')}').then((m) => m.approve())"`,
+    `node -e "import('${join(pluginRoot, 'src/hook/approval.ts')}').then((m) => m.approve())"`,
     `${server}`,
   ]) {
     const result = await call(root, 'codex', 'PreToolUse', 'Bash', { command });
@@ -434,7 +434,7 @@ test('an agent cannot start the approval server or import the approval module', 
   // Reading the source, and a project's own approval code, stay allowed.
   for (const command of [
     `cat ${server}`,
-    `rg approve ${join(pluginRoot, 'core/approval.ts')}`,
+    `rg approve ${join(pluginRoot, 'src/hook/approval.ts')}`,
     'npx vitest run src/approval',
     'node src/approval.js',
     'bash scripts/check-approval.sh',

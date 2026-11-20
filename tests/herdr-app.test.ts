@@ -2,10 +2,9 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
-import { teamConfig } from '../core/config/team.ts';
+import { teamConfig } from '../src/project/config.ts';
 
-// The watchtower's modules that import nothing from Herdr. The npm package ships the tests
-// but not herdr-app/.
+// The watchtower's modules that import nothing from Herdr.
 const watch = resolve(import.meta.dirname, '../herdr-app/mods/halvard-watch');
 const skip = existsSync(watch) ? false : 'herdr-app/ is not packaged';
 
@@ -67,23 +66,27 @@ const line = (minutesAgo: number, kind: string, fields: Record<string, unknown> 
 test('the watchtower accepts exactly the teams Halvard accepts', { skip }, async () => {
   const { rules } = await load();
   const teams: unknown[] = [
-    { lead: 'claude', dev: 'codex', reviewer: 'pi' },
-    { lead: 'claude', dev: 'codex', reviewer: 'claude', investigator: 'pi' },
-    { lead: 'claude', dev: 'codex', reviewer: 'pi', investigator: null },
-    { lead: 'claude', dev: 'codex', reviewer: 'pi', monitor: { watch: false, approve: 'none' } },
-    { lead: 'cursor', dev: 'grok', reviewer: 'codex', monitor: {} },
-    { lead: 'claude', dev: 'claude', reviewer: 'pi' },
+    { lead: 'claude', dev: 'codex', reviewer: 'claude' },
+    { lead: 'codex', dev: 'codex', reviewer: 'claude' },
+    { lead: 'claude', dev: 'claude', reviewer: 'codex' },
+    {
+      lead: 'claude',
+      dev: 'codex',
+      reviewer: 'claude',
+      monitor: { watch: false, approve: 'none' },
+    },
+    { lead: 'codex', dev: 'claude', reviewer: 'codex', monitor: {} },
     { lead: 'claude', dev: 'codex', reviewer: 'codex' },
     { lead: 'claude', dev: 'codex' },
-    { lead: 'claude', dev: 'codex', reviewer: 'vim' },
-    { lead: 'claude', dev: 'codex', reviewer: 'pi', investigator: 'vim' },
-    { lead: 'claude', dev: 'codex', reviewer: 'pi', extra: true },
-    { lead: 'claude', dev: 'codex', reviewer: 'pi', monitor: { watch: 'yes' } },
-    { lead: 'claude', dev: 'codex', reviewer: 'pi', monitor: { approve: 'all' } },
-    { lead: 'claude', dev: 'codex', reviewer: 'pi', monitor: { other: true } },
-    { lead: 'claude', dev: 'codex', reviewer: 'pi', monitor: null },
-    { lead: 'claude', dev: 'codex', reviewer: 'pi', monitor: [] },
-    { lead: 'claude', dev: 'codex', reviewer: 'pi', __proto__: { x: 1 } },
+    { lead: 'claude', dev: 'codex', reviewer: 'pi' },
+    { lead: 'claude', dev: 'codex', reviewer: 'claude', investigator: 'claude' },
+    { lead: 'claude', dev: 'codex', reviewer: 'claude', extra: true },
+    { lead: 'claude', dev: 'codex', reviewer: 'claude', monitor: { watch: 'yes' } },
+    { lead: 'claude', dev: 'codex', reviewer: 'claude', monitor: { approve: 'all' } },
+    { lead: 'claude', dev: 'codex', reviewer: 'claude', monitor: { other: true } },
+    { lead: 'claude', dev: 'codex', reviewer: 'claude', monitor: null },
+    { lead: 'claude', dev: 'codex', reviewer: 'claude', monitor: [] },
+    { lead: 'claude', dev: 'codex', reviewer: 'claude', __proto__: { x: 1 } },
     [],
     null,
     'claude',
@@ -97,11 +100,10 @@ test('the watchtower accepts exactly the teams Halvard accepts', { skip }, async
     }
     assert.equal(rules.validTeam(team) !== null, accepted, JSON.stringify(team));
   }
-  assert.deepEqual(rules.validTeam({ lead: 'claude', dev: 'codex', reviewer: 'pi' }), {
+  assert.deepEqual(rules.validTeam({ lead: 'claude', dev: 'codex', reviewer: 'claude' }), {
     lead: 'claude',
     dev: 'codex',
-    reviewer: 'pi',
-    investigator: null,
+    reviewer: 'claude',
   });
 });
 

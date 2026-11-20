@@ -5,8 +5,8 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { writeEvent } from '../core/events.ts';
-import { runMetrics, saveMetrics } from '../core/metrics.ts';
+import { writeEvent } from '../src/events.ts';
+import { runMetrics, saveMetrics } from '../src/extras/metrics.ts';
 
 function repo(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-metrics-')));
@@ -68,7 +68,6 @@ test('metrics count tasks, first gates, reviews and guard friction', (t) => {
   ]);
   assert.equal(all.guard!.hookErrors, 1);
   assert.equal(all.guard!.denials.length, 2);
-  assert.equal(all.factory, null);
 
   const onlyTeam = runMetrics(root, { mode: 'team' });
   assert.deepEqual(onlyTeam.tasks, { started: 1, done: 0, byMode: { team: 1 } });
@@ -85,14 +84,6 @@ test('a repository with no logs gives empty numbers', (t) => {
   assert.deepEqual(result.tasks, { started: 0, done: 0, byMode: {} });
   assert.equal(result.gate!.firstPassRate, null);
   assert.deepEqual(result.guard, { denials: [], asks: [], hookErrors: 0 });
-});
-
-test('factory mode reads no run log and creates no factory folder', (t) => {
-  const root = repo(t);
-  const result = runMetrics(root, { mode: 'factory' });
-  assert.equal(result.tasks, null);
-  assert.equal(result.factory, null);
-  assert.equal(existsSync(join(process.env.HALVARD_DATA!, 'factory')), false);
 });
 
 test('a snapshot is saved under the data folder', (t) => {

@@ -1,12 +1,12 @@
 ---
 name: clean-history
-description: Clear selected local Claude Code, Pi or Codex history, project folders, caches and logs, plus all Halvard team workspaces, only when the user explicitly invokes this skill.
+description: Clear selected local Claude Code or Codex history, project folders, caches and logs, plus all Halvard team workspaces, only when the user explicitly invokes this skill.
 disable-model-invocation: true
 ---
 
 Refuse unless the user explicitly invoked this skill. Resolve the installed plugin root from this skill's location and use its absolute path as `<plugin-root>` below. Never improvise deletion commands or run the cleaner without a reviewed plan and confirmation.
 
-First ask which harness to clean: Claude Code, Pi, Codex or all. Then ask whether to write a Markdown summary before deleting. Use `claude`, `pi`, `codex`, a comma-separated selection or `all` as `<harnesses>`.
+First ask which harness to clean: Claude Code, Codex or both. Then ask whether to write a Markdown summary before deleting. Use `claude`, `codex`, `claude,codex` or `all` as `<harnesses>`.
 
 Run `node <plugin-root>/bin/halvard.ts history-plan --harness <harnesses>`. Show every entry in the returned plan, grouped by harness, with its absolute path and bytes. Show every kept-live and deferred entry with its reason. Every selection also removes all halvard team task workspaces, including active task briefs and reports. Explain that these files, past-session resume history, whole Claude project folders including their per-project memory, and harness caches and logs will be lost. Settings, credentials, `CLAUDE.md`, the global Claude memory folder, plugins, skills, hooks, packages and private workflow guard state survive.
 

@@ -1,10 +1,10 @@
 import type { TestContext } from 'node:test';
-import type { ToolInput, HookPayload } from '../core/types.ts';
+import type { ToolInput, HookPayload } from '../src/types.ts';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { handle } from '../core/runtime.ts';
+import { handle } from '../src/hook/handle.ts';
 
 export function fixture(t: TestContext, overrides = {}) {
   // Canonical, so paths match the runtime's where tmpdir is a symlink, as /var is on macOS.

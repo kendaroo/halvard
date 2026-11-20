@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createInterface } from 'node:readline';
-import { approvalServer } from '../core/approval-mcp.ts';
+import { approvalServer } from '../src/hook/approval-mcp.ts';
 
 // The Codex plugin starts this MCP server over stdio: one JSON-RPC message per line. Its
 // launch entry sets HALVARD_APPROVAL_HOST; the guard denies agents that start it, and a

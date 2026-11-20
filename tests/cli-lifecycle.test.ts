@@ -1,6 +1,5 @@
 import type { TestContext } from 'node:test';
-import type { ReviewRecord, RunningReview } from '../core/types.ts';
-import type { PackageMetadata } from '../core/install/types.ts';
+import type { ReviewRecord, RunningReview } from '../src/types.ts';
 import './environment.ts';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -21,20 +20,21 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import test from 'node:test';
-import { parseCommand } from '../core/cli.ts';
-import { doctor } from '../core/setup/doctor.ts';
-import { handle } from '../core/runtime.ts';
-import { pluginRoot, quote } from '../core/shared/plugin.ts';
-import { recoverReview, reviewKey } from '../core/workflow/review.ts';
+import { parseCommand } from '../src/cli.ts';
+import { doctor } from '../src/setup/doctor.ts';
+import { handle } from '../src/hook/handle.ts';
+import { pluginRoot, quote } from '../src/plugin.ts';
+import { fakeReviewers } from './review-fixture.ts';
+import { recoverReview, reviewKey } from '../src/workflow/review.ts';
 import {
   handoffTask,
   resumeTask,
   startTask,
   readTask,
   taskWorkspace,
-} from '../core/workflow/tasks.ts';
-import { loadProject } from '../core/project.ts';
-import { sessionKey, withState } from '../core/state.ts';
+} from '../src/workflow/tasks.ts';
+import { loadProject } from '../src/project/project.ts';
+import { sessionKey, withState } from '../src/state.ts';
 
 function fixture(t: TestContext, workflow = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-lifecycle-')));
@@ -44,7 +44,7 @@ function fixture(t: TestContext, workflow = {}) {
     join(root, '.halvard.json'),
     JSON.stringify({
       gate: [process.execPath, '-e', 'process.exit(0)'],
-      workflow: { reviewers: { claude: {}, codex: {} }, ...workflow },
+      workflow: { ...workflow },
     }),
   );
   execFileSync('git', ['add', '.'], { cwd: root });
@@ -88,31 +88,20 @@ test('command grammar accepts option reordering but rejects duplicates, unknowns
   assert.throws(() => parseCommand('doctor', ['--author', 'ollama']));
 });
 
-test('doctor reports incompatible review configuration and task-start leaves the branch untouched', (t) => {
-  const root = fixture(t, { reviewers: { codex: {} } });
-  assert.match(doctor(root, 'codex').issues.join(' '), /No configured independent reviewer/);
-  assert.throws(
-    () => startTask(root, { id: 'task', title: 'Task', author: 'codex' }),
-    /no configured independent reviewer/,
-  );
-  assert.equal(
-    execFileSync('git', ['branch', '--show-current'], { cwd: root, encoding: 'utf8' }).trim(),
-    'main',
-  );
+test('doctor names the reviewer and reports a missing gate', (t) => {
+  const root = fixture(t);
+  assert.equal(doctor(root, 'codex').reviewer, 'claude');
+  assert.equal(doctor(root, 'claude').reviewer, 'codex');
+  assert.throws(() => doctor(root, 'ollama'));
+  const configFile = join(root, '.halvard.json');
+  writeFileSync(configFile, JSON.stringify({ version: 1 }));
+  assert.match(doctor(root).issues.join(' '), /No gate is configured/);
 });
 
-test('hooks recognize reordered review arguments and identical runner copies without trusting modified copies', async (t) => {
+test('hooks recognize reordered review arguments and refuse a gate through a runner copy', async (t) => {
   const root = fixture(t);
   const copy = join(root, 'copy');
-  mkdirSync(copy);
-  for (const path of [
-    ...(
-      JSON.parse(readFileSync(join(pluginRoot, 'package.json')).toString('utf8')) as PackageMetadata
-    ).files,
-    'package.json',
-  ]) {
-    cpSync(join(pluginRoot, path), join(copy, path), { recursive: true });
-  }
+  cpSync(join(pluginRoot, 'bin'), join(copy, 'bin'), { recursive: true });
   const key = sessionKey(root, 'codex', 'contract');
   const payload = (command: string) => ({
     cwd: root,
@@ -121,21 +110,16 @@ test('hooks recognize reordered review arguments and identical runner copies wit
     tool_name: 'Bash',
     tool_input: { command },
   });
-  assert.equal(
-    (await handle('codex', payload(`node ${quote(join(copy, 'bin/halvard.ts'))} gate ${key}`)))
-      .decision,
-    undefined,
-  );
-  const command = `node ${quote(join(copy, 'bin/halvard.ts'))} review --round 1 --author codex docs/tasks/task.md --gate-session ${key} --reviewer claude`;
+  const runner = quote(join(pluginRoot, 'bin/halvard.ts'));
+  assert.equal((await handle('codex', payload(`node ${runner} gate ${key}`))).decision, undefined);
+  const command = `node ${runner} review --round 1 --author codex docs/tasks/task.md --gate-session ${key}`;
   assert.equal((await handle('codex', payload(command))).decision, undefined);
-  // Unrecognised runner calls are not proven reads, so on the protected branch they ask.
-  assert.equal((await handle('codex', payload(command + ' --extra'))).decision, 'ask');
-  writeFileSync(join(copy, 'core/runtime.ts'), 'modified runner');
-  assert.equal(
-    (await handle('codex', payload(`node ${quote(join(copy, 'bin/halvard.ts'))} gate ${key}`)))
-      .decision,
-    'ask',
+  // Only this plugin's own runner records a receipt; a copy could be changed.
+  const copied = await handle(
+    'codex',
+    payload(`node ${quote(join(copy, 'bin/halvard.ts'))} gate ${key}`),
   );
+  assert.equal(copied.decision, 'deny');
 });
 
 test('review recovery requires stopped owners and preserves prior verdicts and reports', async (t) => {
@@ -201,26 +185,20 @@ test('explicit stopped-reviewer recovery handles launch records without losing v
   await withState(root, key, (state) => assert.equal(state.first!.verdict, 'blocked'));
 });
 
-test('CLI help, doctor exit status and current-harness diagnostics are observable', async (t) => {
-  const root = fixture(t, { reviewers: {} });
+test('CLI help, doctor exit status and review wrapper diagnostics are observable', async (t) => {
+  const root = fixture(t);
   const runner = join(pluginRoot, 'bin/halvard.ts');
   const help = spawnSync(process.execPath, [runner], { cwd: root, encoding: 'utf8' });
   assert.equal(help.status, 0);
   assert.match(help.stdout, /halvard commands/);
+  const configFile = join(root, '.halvard.json');
+  const config = JSON.parse(readFileSync(configFile, 'utf8'));
+  writeFileSync(configFile, JSON.stringify({ ...config, review: ['scripts/review.sh'] }));
   const diagnosed = spawnSync(process.execPath, [runner, 'doctor', '--author', 'codex'], {
     cwd: root,
     encoding: 'utf8',
   });
   assert.equal(diagnosed.status, 1);
-  const context = (
-    await handle('codex', { cwd: root, session_id: 'warnings', hook_event_name: 'SessionStart' })
-  ).context;
-  assert.match(context!, /No configured independent reviewer for codex/);
-  assert.doesNotMatch(context!, /No configured independent reviewer for (pi|claude)/);
-  assert.doesNotMatch(doctor(root).issues.join(' '), /independent reviewer/);
-  const configFile = join(root, '.halvard.json');
-  const config = JSON.parse(readFileSync(configFile, 'utf8'));
-  writeFileSync(configFile, JSON.stringify({ ...config, review: ['scripts/review.sh'] }));
   assert.match(doctor(root).issues.join(' '), /Review wrapper scripts\/review.sh is missing/);
   mkdirSync(join(root, 'scripts'));
   writeFileSync(join(root, 'scripts/review.sh'), '#!/bin/sh\n', { mode: 0o644 });
@@ -229,27 +207,6 @@ test('CLI help, doctor exit status and current-harness diagnostics are observabl
   assert.doesNotMatch(doctor(root).issues.join(' '), /Review wrapper/);
   writeFileSync(configFile, JSON.stringify({ ...config, review: ['scripts/review.sh/run'] }));
   assert.match(doctor(root).issues.join(' '), /Review wrapper scripts\/review.sh\/run is missing/);
-  writeFileSync(configFile, JSON.stringify(config));
-  const copy = join(root, 'plugins/halvard');
-  mkdirSync(copy, { recursive: true });
-  writeFileSync(join(copy, 'package.json'), '{"name":"halvard","version":"9.9.9"}');
-  mkdirSync(join(root, 'plugins/halvard.next-leftover'));
-  mkdirSync(join(root, '.claude'), { recursive: true });
-  mkdirSync(join(root, '.claude/other.next-cache'));
-  mkdirSync(join(root, '.claude/other.previous'));
-  mkdirSync(join(root, '.claude/.other.workflow-cache'));
-  mkdirSync(join(root, '.claude/.settings.json.workflow-leftover'));
-  mkdirSync(join(root, 'plugins/other.next-cache'));
-  mkdirSync(join(root, 'plugins/halvard.next-old.previous'));
-  mkdirSync(join(root, '..halvard.json.workflow-leftover'));
-  const issues = doctor(root, 'codex').issues.join(' ');
-  assert.match(issues!, /vendored package upgrade/);
-  assert.doesNotMatch(issues!, /install-user --repair/);
-  assert.match(issues!, /staging leftover/);
-  assert.match(issues!, /settings.json.workflow-leftover/);
-  assert.match(issues!, /halvard.next-old.previous/);
-  assert.match(issues!, /halvard.json.workflow-leftover/);
-  assert.doesNotMatch(issues!, /other.next-cache|other.previous|other.workflow-cache/);
 });
 
 test('README setup and task-start work in an isolated HOME and repository', (t) => {
@@ -257,6 +214,8 @@ test('README setup and task-start work in an isolated HOME and repository', (t) 
   const home = join(root, '../quickstart-home-' + root.split('/').pop());
   mkdirSync(home);
   t.after(() => rmSync(home, { recursive: true, force: true }));
+  // doctor reports a missing reviewer CLI, so stand-ins answer for both harnesses.
+  fakeReviewers(t);
   const env = {
     ...process.env,
     HOME: home,
@@ -268,11 +227,9 @@ test('README setup and task-start work in an isolated HOME and repository', (t) 
       env,
       encoding: 'utf8',
     });
-  run('install-user', '--apply');
   const proposal = JSON.parse(run('setup', '.')) as ReturnType<
-    typeof import('../core/setup/setup.ts').proposeSetup
+    typeof import('../src/setup/setup.ts').proposeSetup
   >;
-  proposal.config.workflow.reviewers = { claude: {} };
   const path = join(home, 'proposal.json');
   writeFileSync(path, JSON.stringify(proposal));
   run('setup-apply', '.', path);
@@ -319,10 +276,8 @@ test('task commands share one private workspace per repository and task, owned f
       tool_name: tool,
       tool_input: input,
     });
-  const own = join(started.workspace, 'pi-findings.md');
-  const other = join(started.workspace, 'claude-brief-codex.md');
-  assert.equal((await call('pi', 'write', { path: own, content: 'x' })).decision, undefined);
-  assert.match((await call('pi', 'write', { path: other, content: 'x' })).reason!, /not yours/);
+  const own = join(started.workspace, 'codex-findings.md');
+  const other = join(started.workspace, 'claude-brief.md');
   assert.equal(
     (await call('claude', 'Write', { file_path: other, content: 'x' })).decision,
     undefined,
@@ -339,7 +294,7 @@ test('task commands share one private workspace per repository and task, owned f
       .decision,
     undefined,
   );
-  assert.match((await call('codex', 'apply_patch', patch(own))).reason!, /not yours/);
+  assert.match((await call('codex', 'apply_patch', patch(other))).reason!, /not yours/);
   await assert.rejects(
     call('codex', 'apply_patch', {
       command: `*** Begin Patch\n*** Add File: ${join(started.workspace, 'codex-report.md')}\n+x\n*** Add File: source.txt\n+x\n*** End Patch`,
@@ -362,7 +317,7 @@ test('a workspace ownership denial names the prefix to use and where the file is
     });
   assert.equal(
     (await write(join(process.env.HALVARD_WORKSPACE!, 'halvard-fix-prompt.md'))).reason,
-    'halvard-fix-prompt.md in the agent workspace is not yours. Each file there has one writer, named by its prefix; write claude-halvard-fix-prompt.md instead.',
+    'halvard-fix-prompt.md in the task workspace is not yours. Each file there has one writer, named by its prefix; write claude-halvard-fix-prompt.md instead.',
   );
   assert.equal(
     (await write(join(started.workspace, 'codex-report.md'))).reason,
@@ -379,13 +334,13 @@ test("a dangling outside alias cannot write another writer's workspace file", as
   const started = startTask(root, { id: 'alias', title: 'Alias', author: 'codex' });
   const outside = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-ws-alias-')));
   t.after(() => rmSync(outside, { recursive: true, force: true }));
-  symlinkSync(join(started.workspace, 'claude-victim.md'), join(outside, 'pi-alias.md'));
-  const result = await handle('pi', {
+  symlinkSync(join(started.workspace, 'claude-victim.md'), join(outside, 'codex-alias.md'));
+  const result = await handle('codex', {
     cwd: root,
     session_id: 'alias',
     hook_event_name: 'PreToolUse',
-    tool_name: 'write',
-    tool_input: { path: join(outside, 'pi-alias.md'), content: 'x' },
+    tool_name: 'Write',
+    tool_input: { file_path: join(outside, 'codex-alias.md'), content: 'x' },
   });
   assert.match(result.reason!, /claude-victim\.md in the task workspace is not yours/);
 });
@@ -394,8 +349,8 @@ test('workspace writes refuse hard links and workspaces must be private real dir
   const root = fixture(t);
   const started = startTask(root, { id: 'links', title: 'Links', author: 'codex' });
   writeFileSync(join(started.workspace, 'claude-brief.md'), 'brief');
-  linkSync(join(started.workspace, 'claude-brief.md'), join(started.workspace, 'pi-alias.md'));
-  const call = (input: Record<string, unknown>, tool = 'write', harness = 'pi') =>
+  linkSync(join(started.workspace, 'claude-brief.md'), join(started.workspace, 'codex-alias.md'));
+  const call = (input: Record<string, unknown>, tool = 'Write', harness = 'codex') =>
     handle(harness, {
       cwd: root,
       session_id: 'links',
@@ -404,7 +359,7 @@ test('workspace writes refuse hard links and workspaces must be private real dir
       tool_input: input,
     });
   await assert.rejects(
-    call({ path: join(started.workspace, 'pi-alias.md'), content: 'x' }),
+    call({ file_path: join(started.workspace, 'codex-alias.md'), content: 'x' }),
     /multiple hard links/,
   );
   linkSync(join(root, '.halvard.json'), join(started.workspace, 'codex-config.md'));
