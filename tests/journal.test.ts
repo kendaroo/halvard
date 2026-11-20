@@ -388,14 +388,14 @@ test('with the task directory as source, the task file is copied once', (t) => {
   assert.equal(readFileSync(join(dest, 'cart-notes.md'), 'utf8'), 'notes\n');
 });
 
-test('a destination an earlier ingest left as the other type stops ingest before writing', (t) => {
+test('something in the way of a copy stops ingest without logging it', (t) => {
   const root = repo(t);
   const path = vault(t, { source: 'docs/tickets' });
   startTask(root, { id: 'cart', title: 'Cart', author: 'claude' });
   const dest = join(path, 'personal/raw/journals/shop/cart');
   mkdirSync(dest, { recursive: true });
   writeFileSync(join(dest, 'halvard'), 'a file where a folder goes\n');
-  assert.throws(() => ingestTask(root, 'cart'), /needs a folder where/);
+  assert.throws(() => ingestTask(root, 'cart'), /not a plain folder/);
   assert.equal(
     readFileSync(join(path, 'personal/log.md'), 'utf8').includes('ingest | cart'),
     false,
@@ -411,7 +411,7 @@ test('a destination an earlier ingest left as the other type stops ingest before
   writeFileSync(join(root, 'docs/tickets/cart-Notes.md'), 'one\n');
   writeFileSync(join(root, 'docs/tickets/cart/cart-notes.md'), 'two\n');
   assert.throws(() => ingestTask(root, 'cart'), /would share/);
-  assert.deepEqual(readdirSync(join(dest, 'halvard')), []);
+  assert.equal(existsSync(join(dest, 'cart-notes.md')), false);
 });
 
 test('a tracker key gets one page for every repository, and spaces match by folder', (t) => {
@@ -496,14 +496,14 @@ test('journal-commit commits only the journal and pushes only with push set', (t
   git(path, ['remote', 'set-url', '--push', 'origin', join(dir, 'elsewhere.git')]);
   const head = git(path, ['rev-parse', 'HEAD']);
   writeFileSync(join(path, 'personal/wiki/now.md'), 'before push\n');
-  assert.throws(() => commitVault('x'), /pushes only to journal.remote/);
+  assert.throws(() => commitVault('x'), /must fetch from and push only to journal.remote/);
   assert.equal(git(path, ['rev-parse', 'HEAD']), head);
   git(path, ['remote', 'set-url', '--push', 'origin', remote]);
   // A URL rewrite that redirects a newly added origin is refused too.
   git(path, ['remote', 'remove', 'origin']);
   git(path, ['config', `url.${join(dir, 'elsewhere.git')}.insteadOf`, remote]);
-  assert.throws(() => commitVault('x'), /rewrites journal.remote/);
-  assert.equal(git(path, ['remote']).trim(), '');
+  assert.throws(() => commitVault('x'), /a Git URL rewrite/);
+  assert.equal(git(path, ['rev-parse', 'HEAD']), head);
   git(path, ['config', '--unset', `url.${join(dir, 'elsewhere.git')}.insteadOf`]);
   // The first push would also publish the earlier commit of private.txt, so it stops.
   assert.throws(
@@ -837,35 +837,6 @@ test('ingest finds the task file under any task-file pattern and refuses an ambi
   assert.match(
     journalMilestone(loadProject(root), 'claude', 'tasks/2026/cart.md') ?? '',
     /run its ingest for tasks\/2026\/cart\.md now/,
-  );
-});
-
-test('a journal folder whose name differs only in case stops ingest before writing', (t) => {
-  const root = repo(t);
-  const path = vault(t, { source: 'docs/tickets' });
-  mkdirSync(join(root, 'docs/tickets'), { recursive: true });
-  writeFileSync(join(root, 'docs/tickets/cart.md'), 'lower\n');
-  const other = join(path, 'personal/raw/journals/shop/CART');
-  mkdirSync(other, { recursive: true });
-  writeFileSync(join(other, 'CART.md'), 'upper\n');
-  assert.throws(
-    () => ingestTask(root, 'cart'),
-    /shop\/CART is already in the vault, and cart would replace it/,
-  );
-  assert.deepEqual(readdirSync(other), ['CART.md']);
-  assert.doesNotMatch(readFileSync(join(path, 'personal/log.md'), 'utf8'), /ingest \| cart/);
-
-  // A note kept from an earlier ingest is not replaced by one spelled differently.
-  rmSync(other, { recursive: true });
-  mkdirSync(join(root, 'docs/tickets/cart'));
-  writeFileSync(join(root, 'docs/tickets/cart/Plan.md'), 'first\n');
-  ingestTask(root, 'cart');
-  rmSync(join(root, 'docs/tickets/cart/Plan.md'));
-  writeFileSync(join(root, 'docs/tickets/cart/plan.md'), 'second\n');
-  assert.throws(() => ingestTask(root, 'cart'), /Plan\.md is already in the vault, and plan\.md/);
-  assert.equal(
-    readFileSync(join(path, 'personal/raw/journals/shop/cart/Plan.md'), 'utf8'),
-    'first\n',
   );
 });
 

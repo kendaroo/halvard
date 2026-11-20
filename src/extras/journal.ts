@@ -619,7 +619,8 @@ export function ingestTask(cwd: string, target: string, adoptRetros = false) {
   }
   const paths = [...plan.keys()];
   // The vault may sit on a case-insensitive filesystem, so names that differ only in case
-  // or Unicode form count as the same destination.
+  // or Unicode form count as the same destination. Anything else in the way, such as a file
+  // where a folder goes, stops the write that meets it.
   const fold = (path: string) => path.normalize('NFC').toLowerCase();
   const seen = new Map<string, string>();
   for (const path of paths) {
@@ -629,53 +630,6 @@ export function ingestTask(cwd: string, target: string, adoptRetros = false) {
     }
     seen.set(fold(path), path);
   }
-  const nested = paths.find((path) =>
-    paths.some((other) => fold(path).startsWith(`${fold(other)}/`)),
-  );
-  if (nested) throw new Error(`${plan.get(nested)!.from} needs a folder where a file goes`);
-
-  // A destination where an earlier ingest left a folder, or under a path it left as a file,
-  // stops the ingest before anything is written.
-  for (const to of paths) {
-    let at = join(vault, journal);
-    for (const part of to.split('/').slice(0, -1)) {
-      at = join(at, part);
-      const info = lstatSync(at, { throwIfNoEntry: false });
-      if (info && !info.isDirectory()) {
-        throw new Error(`${plan.get(to)!.from} needs a folder where ${at} is a file`);
-      }
-    }
-    const leaf = lstatSync(join(vault, journal, to), { throwIfNoEntry: false });
-    if (leaf && !leaf.isFile()) {
-      throw new Error(
-        `${plan.get(to)!.from} would replace ${join(vault, journal, to)}, which is not a regular file`,
-      );
-    }
-  }
-
-  // On a case-insensitive vault, cart and CART, or an earlier Plan.md and a new plan.md, would
-  // share one entry; every entry on the way must carry the exact name.
-  const owner = 'halvard/repository';
-  const bound = 'halvard/task-file';
-  const listed = new Map<string, string[]>();
-  for (const to of [...paths, owner, bound]) {
-    let dir = join(vault, space, 'raw/journals');
-    for (const name of [repo, task, ...to.split('/')]) {
-      if (!listed.has(dir)) {
-        listed.set(
-          dir,
-          lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(dir) : [],
-        );
-      }
-      const alias = listed.get(dir)!.find((entry) => entry !== name && fold(entry) === fold(name));
-      if (alias) {
-        throw new Error(
-          `${join(dir, alias)} is already in the vault, and ${name} would replace it`,
-        );
-      }
-      dir = join(dir, name);
-    }
-  }
 
   // The log is opened before anything is written, so a log that cannot take its line stops
   // the ingest first.
@@ -684,6 +638,8 @@ export function ingestTask(cwd: string, target: string, adoptRetros = false) {
   const unchanged: string[] = [];
   try {
     // Claim the journal folder for this repository and task file before copying into it.
+    const owner = 'halvard/repository';
+    const bound = 'halvard/task-file';
     if (
       !createVault(vault, `${journal}/${owner}`, `${identity}\n`) &&
       readFileSync(join(vault, journal, owner), 'utf8').trim() !== identity
@@ -727,8 +683,8 @@ export function ingestTask(cwd: string, target: string, adoptRetros = false) {
   };
 }
 
-// The remote a push goes to: the one whose fetch URL and every push URL are journal.remote.
-// Resolved before anything changes, so a mismatch stops the commit too.
+// The vault pushes to origin, which must fetch from and push only to journal.remote. It is
+// checked before anything changes, so a mismatch stops the commit too.
 function pushTarget(vault: string, config: JournalConfig) {
   if (!config.remote) {
     throw new Error('journal.push needs journal.remote, the only place Halvard pushes the vault');
@@ -740,25 +696,17 @@ function pushTarget(vault: string, config: JournalConfig) {
     throw new Error('the vault has no branch checked out; check one out before pushing');
   }
   const lines = (args: string[]) => vaultGit(vault, args).split('\n').filter(Boolean);
-  const remotes = lines(['remote']);
-  const publishesOnlyTo = (remote: string) =>
-    [
-      ...lines(['remote', 'get-url', remote]),
-      ...lines(['remote', 'get-url', '--push', '--all', remote]),
-    ].every((url) => url === config.remote);
-  const name = remotes.find(publishesOnlyTo);
-  if (name) return { name, branch };
-  if (remotes.includes('origin')) {
-    throw new Error(
-      `no vault remote fetches from and pushes only to journal.remote ${config.remote}; fix origin or the setting`,
-    );
+  if (!lines(['remote']).includes('origin')) {
+    vaultGit(vault, ['remote', 'add', 'origin', config.remote]);
   }
-  // Git applies URL rewrites to the new remote too, so it is checked like an existing one.
-  vaultGit(vault, ['remote', 'add', 'origin', config.remote]);
-  if (!publishesOnlyTo('origin')) {
-    vaultGit(vault, ['remote', 'remove', 'origin']);
+  // get-url applies Git's URL rewrites, so a rewrite that sends origin elsewhere shows here.
+  const urls = [
+    ...lines(['remote', 'get-url', 'origin']),
+    ...lines(['remote', 'get-url', '--push', '--all', 'origin']),
+  ];
+  if (urls.some((url) => url !== config.remote)) {
     throw new Error(
-      `Git rewrites journal.remote ${config.remote} to another URL; fix the URL rewrite or the setting`,
+      `the vault's origin must fetch from and push only to journal.remote ${config.remote}; fix origin, a Git URL rewrite or the setting`,
     );
   }
   return { name: 'origin', branch };
