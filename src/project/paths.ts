@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 // Halvard keeps everything it writes for you under one hidden folder:
 //
@@ -59,3 +59,25 @@ export function projectHoldsData(project: string, home = homedir()) {
     return real === root || real.startsWith(`${root}/`);
   });
 }
+
+// The location a write reaches: the real path of the nearest existing
+// ancestor, following a dangling symlink to the file it would create.
+export function physicalPath(absolute: string) {
+  for (let hops = 0; hops < 40; hops++) {
+    let parent = absolute;
+    while (!existsSync(parent) && !lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      parent = dirname(parent);
+    }
+    if (existsSync(parent)) return resolve(realpathSync(parent), relative(parent, absolute));
+    absolute = resolve(dirname(parent), readlinkSync(parent), relative(parent, absolute));
+  }
+  throw new Error('too many levels of symbolic links');
+}
+
+export function inside(root: string, file: string) {
+  const rel = relative(root, file);
+  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+// Workflow state lives in the temporary folder.
+export const stateRoot = () => resolve(tmpdir(), `halvard-${process.getuid?.() ?? 'user'}`);

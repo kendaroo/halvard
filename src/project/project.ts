@@ -1,8 +1,11 @@
 import type { Project, ProjectConfig } from '../types.ts';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, relative, resolve, sep } from 'node:path';
 import { factoryConfig, flowConfig, personalConfig, teamConfig } from './config.ts';
+import { inside, physicalPath } from './paths.ts';
+
+export { inside, physicalPath };
 
 export const CONFIG = '.halvard.json';
 
@@ -40,20 +43,6 @@ export function findRoot(cwd: string) {
   }
 }
 
-// The location a write reaches: the real path of the nearest existing
-// ancestor, following a dangling symlink to the file it would create.
-export function physicalPath(absolute: string) {
-  for (let hops = 0; hops < 40; hops++) {
-    let parent = absolute;
-    while (!existsSync(parent) && !lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink()) {
-      parent = dirname(parent);
-    }
-    if (existsSync(parent)) return resolve(realpathSync(parent), relative(parent, absolute));
-    absolute = resolve(dirname(parent), readlinkSync(parent), relative(parent, absolute));
-  }
-  throw new Error('too many levels of symbolic links');
-}
-
 // A path is outside the project when neither its physical location nor any
 // literal ancestor is in the root. An outside alias that resolves into the
 // project is a project path; a path through the root that resolves elsewhere
@@ -66,11 +55,6 @@ export function outsideProject(root: string, cwd: string, file: unknown) {
     if (existsSync(dir) && realpathSync(dir) === root) return false;
     if (dirname(dir) === dir) return true;
   }
-}
-
-export function inside(root: string, file: string) {
-  const rel = relative(root, file);
-  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
 export function projectPath(root: string, cwd: string, file: unknown) {

@@ -3,7 +3,16 @@ import { HARNESSES, ROLES } from '../types.ts';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
-import { personalRoot } from './paths.ts';
+import {
+  dataRoot,
+  factoryHome,
+  inside,
+  logRoot,
+  personalRoot,
+  physicalPath,
+  stateRoot,
+  workspaceRoot,
+} from './paths.ts';
 
 export const isHarness = (value: unknown): value is Harness =>
   typeof value === 'string' && (HARNESSES as readonly string[]).includes(value);
@@ -373,6 +382,25 @@ const absolute = (value: unknown) =>
   (value.startsWith('/') || value.startsWith('~/')) &&
   !/[\r\n\0]/.test(value);
 
+// clean-history deletes Halvard's data and state folders; a
+// vault inside one would go with it, and a vault around one would commit it. Links count
+// where they lead. A folder that does not exist yet keeps its spelling, and the filesystem
+// may ignore case, so names that differ only in case or Unicode form count as one.
+export function overlapsData(vault: string) {
+  const data = [dataRoot(), personalRoot(), workspaceRoot(), factoryHome(), logRoot(), stateRoot()];
+  const fold = (path: string) => physicalPath(resolve(path)).normalize('NFC').toLowerCase();
+  const path = fold(vault);
+  return data.map(fold).some((folder) => inside(folder, path) || inside(path, folder));
+}
+
+// A URL, an scp-style host:path, or an absolute path. Git resolves a relative path against
+// the folder it runs in, which differs between clone and push.
+const remoteUrl = (value: string) =>
+  /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ||
+  /^[^/:]+:/.test(value) ||
+  value.startsWith('/') ||
+  value.startsWith('~/');
+
 export function journalSettings(input: unknown): JournalConfig {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new Error('journal must be an object');
@@ -391,11 +419,18 @@ export function journalSettings(input: unknown): JournalConfig {
   } = input as Record<string, unknown>;
   if (!absolute(vault)) throw new Error('journal vault must be an absolute or ~/ directory path');
   const path = homePath(vault as string);
+  if (overlapsData(path)) {
+    throw new Error("journal vault must not be inside or around Halvard's data folders");
+  }
   if (
     remote !== null &&
-    (typeof remote !== 'string' || !remote || remote.startsWith('-') || /\s/.test(remote))
+    (typeof remote !== 'string' ||
+      !remote ||
+      remote.startsWith('-') ||
+      /\s/.test(remote) ||
+      !remoteUrl(remote))
   ) {
-    throw new Error('journal remote must be a git URL');
+    throw new Error('journal remote must be a git URL or an absolute path');
   }
   if (!spaces || typeof spaces !== 'object' || Array.isArray(spaces)) {
     throw new Error('journal spaces must be an object');
@@ -424,7 +459,12 @@ export function journalSettings(input: unknown): JournalConfig {
   if (typeof push !== 'boolean') throw new Error('journal push must be boolean');
   return {
     vault: path,
-    remote: remote as string | null,
+    remote:
+      remote === null
+        ? null
+        : (remote as string).startsWith('~/')
+          ? homePath(remote as string)
+          : (remote as string),
     spaces: folders,
     defaultSpace,
     source: source as string | null,

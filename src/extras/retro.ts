@@ -15,6 +15,7 @@ import { createInterface } from 'node:readline';
 import { transcriptFiles } from './history.ts';
 import { makeDataDir, retroLogRoot, workspaceRoot } from '../project/paths.ts';
 import { inside, loadProject } from '../project/project.ts';
+import { retroHeading } from './journal.ts';
 import { driver } from '../harness/index.ts';
 import { object } from '../harness/shared.ts';
 
@@ -49,6 +50,8 @@ export interface RetroEvents {
   unattributed: { gatePasses: number; gateFailures: RetroCount[] };
   // The folder this retro appends its harness's log to; created, with the root's marker.
   retroLogDir: string;
+  // The entry heading, by which journal-ingest finds the entry; the retro fills in the date.
+  retroHeading: string;
   events: Partial<Record<Harness, RetroHarnessEvents>>;
 }
 
@@ -156,6 +159,7 @@ export async function retroEvents(cwd: string, id: string): Promise<RetroEvents>
     source,
     unattributed,
     retroLogDir: makeDataDir(retroLogRoot()),
+    retroHeading: `## <YYYY-MM-DD> ${retroHeading(root, id)}`,
     events,
   });
   const logs = existingLogDirectory(root);
