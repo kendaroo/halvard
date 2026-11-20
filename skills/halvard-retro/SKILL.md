@@ -23,7 +23,7 @@ When the findings run out, ask one open question: what slowed or annoyed the use
 
 ## Log
 
-Append one entry to `<harness>-retro-log.md` in the `retroLogDir` folder that `retro-events` prints, never anywhere else. Write only this harness's file. The entry starts with the heading `## <YYYY-MM-DD> | repo: <repository name> | task: <task id>` exactly, because `journal-ingest` finds entries by it; subsections use `###`. It has a line of event counts per harness, a line of review verdicts, and one line per finding: id, classification, target, one-sentence cause, times seen including this retro, and `actionable` when seen in two or more retros, otherwise `note`. Record the user's closing answer the same way.
+Append one entry to `<harness>-retro-log.md` in the `retroLogDir` folder that `retro-events` prints, never anywhere else. Write only this harness's file. The entry starts with the `retroHeading` that `retro-events` printed, with today's date in place of `<YYYY-MM-DD>` and nothing else changed, because `journal-ingest` finds entries by its repository id; subsections use `###`. It has a line of event counts per harness, a line of review verdicts, and one line per finding: id, classification, target, one-sentence cause, times seen including this retro, and `actionable` when seen in two or more retros, otherwise `note`. Record the user's closing answer the same way.
 
 Never copy transcript text, commands, file contents, credentials or customer data into the log. Guard reasons from `retro-events` and short summaries of the user's answers are the only quoted material.
 

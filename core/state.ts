@@ -16,10 +16,9 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { git } from './project.ts';
-import { personalRoot } from './config/paths.ts';
+import { personalRoot, stateRoot } from './config/paths.ts';
 
 export const digest = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -44,7 +43,7 @@ export function privateDirectory(path: string) {
   return path;
 }
 
-const stateBase = () => privateDirectory(join(tmpdir(), `halvard-${process.getuid?.() ?? 'user'}`));
+const stateBase = () => privateDirectory(stateRoot());
 
 export function stateDirectory(root: string) {
   return privateDirectory(join(stateBase(), digest(root)));

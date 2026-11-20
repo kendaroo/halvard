@@ -8,8 +8,12 @@
   "workflow": {
     "reviewExclude": ["herdr-app/preview.png"],
     "reviewContext": [
-      "core/**",
-      "adapters/**",
+      "core/*.ts",
+      "core/workflow/**",
+      "core/config/**",
+      "core/guard/**",
+      "core/harnesses/**",
+      "core/shared/**",
       "bin/**",
       "docs/*.md",
       "skills/**",
@@ -18,6 +22,12 @@
     "reviewers": {
       "codex": {},
       "claude": { "reviewer": "codex" }
+    },
+    "reviewExceptions": {
+      "docs/tasks/journal-vault.md": {
+        "maxRound": 3,
+        "reason": "Andranik approved a third round after round 2 to fix every round 2 finding"
+      }
     }
   }
 }

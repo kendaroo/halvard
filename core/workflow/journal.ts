@@ -1,5 +1,6 @@
 import type { Project } from '../types.ts';
 import type { JournalConfig } from '../config/journal.ts';
+import { overlapsData } from '../config/journal.ts';
 import {
   chmodSync,
   closeSync,
@@ -21,16 +22,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { personalConfig } from '../config/workflow.ts';
-import {
-  dataRoot,
-  factoryHome,
-  legacyPaths,
-  logRoot,
-  personalRoot,
-  retroLogRoot,
-  rootIsCurrent,
-  workspaceRoot,
-} from '../config/paths.ts';
+import { logRoot, retroLogRoot, rootIsCurrent, workspaceRoot } from '../config/paths.ts';
 import { eventFile, existingLogDirectory, readEvents, repoLogDirectory } from '../events.ts';
 import { findRoot, git, inside, loadProject, matches, physicalPath } from '../project.ts';
 import { branchTaskFile } from './tasks.ts';
@@ -121,22 +113,6 @@ function enclosingRepo(dir: string) {
   }
 }
 
-// uninstall --purge and clean-history delete Halvard's data folders; a vault inside one
-// would go with it, and a vault around one would commit it.
-function overlapsData(vault: string) {
-  const data = [
-    dataRoot(),
-    personalRoot(),
-    workspaceRoot(),
-    factoryHome(),
-    logRoot(),
-    ...Object.values(legacyPaths()),
-  ];
-  return data
-    .map((folder) => physicalPath(resolve(folder)))
-    .some((folder) => inside(folder, vault) || inside(vault, folder));
-}
-
 // The vault may not touch Halvard's data, hold the repository or sit inside it.
 function vaultPath(config: JournalConfig, root: string | null) {
   const vault = physicalPath(config.vault);
@@ -207,9 +183,15 @@ function writeVault(vault: string, path: string, data: Buffer | string) {
   if (info && !info.isFile()) throw new Error(`${file} in the vault is not a regular file`);
   const bytes = Buffer.from(data);
   if (info && info.nlink === 1 && readFileSync(file).equals(bytes)) return false;
-  const temp = join(dir, `.${basename(path)}.${randomUUID()}.tmp`);
-  writeFileSync(temp, bytes, { flag: 'wx', mode: 0o600 });
-  renameSync(temp, file);
+  // A short name, so a destination name near the filesystem's limit still fits.
+  const temp = join(dir, `.halvard-${randomUUID().slice(0, 8)}.tmp`);
+  try {
+    writeFileSync(temp, bytes, { flag: 'wx', mode: 0o600 });
+    renameSync(temp, file);
+  } catch (err) {
+    rmSync(temp, { force: true });
+    throw err;
+  }
   return true;
 }
 
@@ -227,20 +209,15 @@ function createVault(vault: string, path: string, data: string) {
   }
 }
 
-// Appends to a single-linked regular file, so concurrent ingests each keep their line.
-function appendVault(vault: string, path: string, text: string) {
+// The file an append goes to, when it is a single-linked regular file or missing.
+function appendTarget(vault: string, path: string) {
   const dir = vaultDir(vault, dirname(path));
   const file = join(dir, basename(path));
   const info = lstatSync(file, { throwIfNoEntry: false });
   if (info && (!info.isFile() || info.nlink > 1)) {
     throw new Error(`${file} in the vault is not a single regular file`);
   }
-  const fd = openSync(file, 'a', 0o600);
-  try {
-    writeSync(fd, text);
-  } finally {
-    closeSync(fd);
-  }
+  return file;
 }
 
 function ensureSpace(vault: string, space: string, created: string[] = []) {
@@ -377,8 +354,10 @@ class Sources {
 }
 
 const DATE = /\b\d{4}-\d{2}-\d{2}\b/;
-// The heading halvard-retro writes for each entry.
-const RETRO_HEADING = /^#{1,2} \d{4}-\d{2}-\d{2} \| repo: (\S+) \| task: (\S+)\s*$/;
+// The heading halvard-retro writes for each entry. A repository name may hold spaces; the id
+// is the repository identity, which earlier retro skills left out.
+const RETRO_HEADING =
+  /^#{1,2} \d{4}-\d{2}-\d{2} \| repo: (.+?) \| task: (\S+)(?: \| id: ([0-9a-f]{16}))?\s*$/;
 
 const headingWords = (line: string) =>
   line
@@ -388,49 +367,112 @@ const headingWords = (line: string) =>
 
 // The entries of one retro log for the repository and task. An entry starts at a dated
 // heading of level one or two and runs to the next; deeper headings are its subsections,
-// dated or not. An entry heading in the retro skill's form matches on its fields; an older
-// heading matches when the repository and the task are each one of its words exactly once.
-export function retroEntries(text: string, repo: string, task: string) {
+// dated or not. An entry matches on the repository identity and task in its heading. Two
+// checkouts can share a folder name, so an entry without an identity is only counted: one
+// in the retro skill's form that names the repository and task, or an older heading where
+// each is one of its words exactly once.
+export function retroEntries(text: string, repo: string, task: string, identity: string) {
   const out: string[] = [];
+  let unattributed = 0;
   let keep = false;
   for (const line of text.split('\n')) {
     if (/^#{1,2} /.test(line) && DATE.test(line)) {
       const fields = line.match(RETRO_HEADING);
-      if (fields) keep = fields[1] === repo && fields[2] === task;
+      if (fields?.[3]) keep = fields[3] === identity && fields[2] === task;
       else {
         const words = headingWords(line);
         const once = (word: string) => words.filter((other) => other === word).length === 1;
-        keep = repo !== task && once(repo) && once(task);
+        const named = fields
+          ? fields[1] === repo && fields[2] === task
+          : repo !== task && once(repo) && once(task);
+        if (named) unattributed++;
+        keep = false;
       }
     }
     if (keep) out.push(line);
   }
-  return out.join('\n').trim();
+  return { text: out.join('\n').trim(), unattributed };
+}
+
+// The heading halvard-retro writes, without its date, named as ingest names the repository.
+export function retroHeading(root: string, task: string) {
+  const repo = physicalPath(root);
+  return `| repo: ${basename(repo)} | task: ${task} | id: ${repositoryIdentity(repo)}`;
+}
+
+// Where a remote lives, without credentials. Only a host name ignores case. A local path is
+// resolved from the checkout, so two checkouts with the same relative origin stay apart.
+function remoteCoordinates(root: string, origin: string) {
+  const url = origin.match(/^([a-z][a-z0-9+.-]*):\/\/(?:[^@/]*@)?([^/]*)(.*)$/i);
+  if (url) {
+    const [, scheme, host, path] = url;
+    if (scheme!.toLowerCase() === 'file') return physicalPath(resolve(path!));
+    return `${scheme!.toLowerCase()}://${host!.toLowerCase()}${path!.replace(/\.git$/, '')}`;
+  }
+  // Git reads host:path as a remote host only when no slash comes before the colon.
+  const scp = origin.match(/^(?:[^@/:]+@)?([^/:]+):(.*)$/);
+  if (scp) return `${scp[1]!.toLowerCase()}:${scp[2]!.replace(/\.git$/, '')}`;
+  return physicalPath(resolve(root, origin));
 }
 
 // An opaque name for the repository: a digest of its remote without credentials, or of its
 // folder when it has none, so the vault records neither.
-function repositoryIdentity(root: string) {
+export function repositoryIdentity(root: string) {
   let origin = '';
   try {
     origin = git(root, ['remote', 'get-url', 'origin']).trim();
   } catch {}
-  const coordinates = origin
-    ? origin
-        .replace(/^([a-z+]+:\/\/)[^@/]*@/i, '$1')
-        .replace(/^[^@/:]+@/, '')
-        .replace(/\.git$/, '')
-        .toLowerCase()
-    : root;
+  const coordinates = origin ? remoteCoordinates(root, origin) : root;
   return createHash('sha256').update(coordinates).digest('hex').slice(0, 16);
 }
 
-export function ingestTask(cwd: string, task: string) {
-  if (!TASK_ID.test(task ?? '') || task.length > 64) {
-    throw new Error('task must be a task id or ticket key such as login-form or VIS-4804');
+// The files under the project's task-file patterns named <task>.md. Task files are often
+// ignored by Git, so this reads the folders the patterns start in, dot-folders included.
+function taskFilesNamed(project: Project, task: string) {
+  const root = physicalPath(project.root);
+  const found = new Set<string>();
+  const walk = (dir: string) => {
+    if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() || !inside(root, dir)) return;
+    for (const name of readdirSync(dir)) {
+      if (name === '.git') continue;
+      const path = join(dir, name);
+      const info = lstatSync(path);
+      if (info.isDirectory()) walk(path);
+      else if (info.isFile() && name === `${task}.md`) {
+        const file = relative(root, path);
+        if (matches(file, project.config.taskFiles)) found.add(file);
+      }
+    }
+  };
+  for (const pattern of project.config.taskFiles) {
+    const wild = pattern.search(/[*?[{]/);
+    walk(resolve(root, wild < 0 ? dirname(pattern) : pattern.slice(0, wild).replace(/[^/]*$/, '')));
   }
+  return [...found];
+}
+
+// The task an ingest names: a task file, as the hook passes it, or an id or ticket key whose
+// task file, if any, is the one task file of that name.
+function ingestTarget(project: Project, target: string) {
+  const named = target?.endsWith('.md') ? namedTaskFile(project, target) : undefined;
+  const task = named ? basename(named, '.md') : target;
+  if (!TASK_ID.test(task ?? '') || task.length > 64) {
+    throw new Error(
+      'task must be a task file, task id or ticket key such as login-form or VIS-4804',
+    );
+  }
+  if (named) return { task, file: named };
+  const files = taskFilesNamed(project, task);
+  if (files.length > 1) {
+    throw new Error(`${task} names several task files (${files.join(', ')}); pass the task file`);
+  }
+  return { task, file: files[0] ?? null };
+}
+
+export function ingestTask(cwd: string, target: string) {
   const config = journalConfig();
   const project = loadProject(cwd);
+  const { task, file: taskPath } = ingestTarget(project, target);
   const root = physicalPath(project.root);
   if (!lstatSync(physicalPath(config.vault), { throwIfNoEntry: false })) {
     initVault(config, root);
@@ -452,8 +494,7 @@ export function ingestTask(cwd: string, task: string) {
   };
 
   const taskDir = project.config.workflow.taskDirectory;
-  const taskPath = `${taskDir}/${task}.md`;
-  const taskFile = sources.file(root, resolve(root, taskPath), taskPath);
+  const taskFile = taskPath && sources.file(root, resolve(root, taskPath), taskPath);
   if (taskFile) add('halvard/task.md', taskPath, taskFile);
 
   const source = config.source ?? taskDir;
@@ -461,15 +502,19 @@ export function ingestTask(cwd: string, task: string) {
   for (const note of sources.tree(root, resolve(root, source, task), `${source}/${task}`)) {
     notes.push({ to: note.path, from: `${source}/${task}/${note.path}`, data: note.data });
   }
-  // Explicit ticket notes may also be files named after the key, such as VIS-4804-qa.md.
+  // Explicit ticket notes may also be files named after the key and a separator, such as
+  // VIS-4804.md, VIS-4804-qa.md or VIS-4804.txt, but not VIS-48041.md.
   if (
     config.source !== null &&
     lstatSync(resolve(root, source), { throwIfNoEntry: false })?.isDirectory()
   ) {
-    const named = new RegExp(`^${task}(?:[^A-Za-z0-9].*)?\\.md$`);
-    const files = readdirSync(resolve(root, source)).filter((name) => named.test(name));
-    // With the task directory as source, the task file itself is already halvard/task.md.
-    for (const name of files.filter((name) => source !== taskDir || name !== `${task}.md`)) {
+    const named = (name: string) =>
+      name.startsWith(task) &&
+      name.length > task.length + 1 &&
+      !/[A-Za-z0-9]/.test(name[task.length]!);
+    const files = readdirSync(resolve(root, source)).filter(named);
+    // The task file itself is already halvard/task.md.
+    for (const name of files.filter((name) => `${source}/${name}` !== taskPath)) {
       const data = sources.file(root, resolve(root, source, name), `${source}/${name}`);
       if (data) notes.push({ to: name, from: `${source}/${name}`, data });
     }
@@ -501,23 +546,44 @@ export function ingestTask(cwd: string, task: string) {
   const logs = existingLogDirectory(root);
   const events = logs ? eventFile(logs, task) : null;
   if (events && sources.file(logRoot(), events, `logs/${task}/events.jsonl`)) {
+    // A review finding's location is reviewer text, so only its severity reaches the vault.
     const kept = readEvents(events).map((event) => {
       const fields = event as unknown as Record<string, unknown>;
       const allowed = EVENT_FIELDS.filter((key) => key in fields);
-      return JSON.stringify(Object.fromEntries(allowed.map((key) => [key, fields[key]])));
+      return JSON.stringify(
+        Object.fromEntries(
+          allowed.map((key) => [
+            key,
+            key === 'findings' && Array.isArray(fields[key])
+              ? (fields[key] as { severity?: unknown }[])
+                  .map((finding) => finding?.severity)
+                  .filter((severity) =>
+                    ['blocking', 'should-fix', 'nit'].includes(severity as string),
+                  )
+              : fields[key],
+          ]),
+        ),
+      );
     });
     add('halvard/events.jsonl', `logs/${task}/events.jsonl`, `${kept.join('\n')}\n`);
   }
 
   // Logs not yet moved by migrate still sit at the top of the workspace, as retro-events
   // reads them. One harness's entries from both places share one file.
+  const identity = repositoryIdentity(root);
   const retros = new Map<string, string[]>();
   for (const dir of new Set([retroLogRoot(), base])) {
     if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) continue;
     for (const name of readdirSync(dir).filter((name) => name.endsWith('-retro-log.md'))) {
       const text = sources.file(dir, join(dir, name), `retro-logs/${name}`);
-      const entries = text && retroEntries(text.toString('utf8'), repo, task);
-      if (entries) retros.set(name, [...(retros.get(name) ?? []), entries]);
+      if (!text) continue;
+      const found = retroEntries(text.toString('utf8'), repo, task, identity);
+      if (found.text) retros.set(name, [...(retros.get(name) ?? []), found.text]);
+      if (found.unattributed) {
+        sources.skipped.push(
+          `retro-logs/${name}: ${found.unattributed} entries naming ${repo} and ${task} without a repository id; end each heading with "| id: ${identity}" if it is this repository's`,
+        );
+      }
     }
   }
   for (const [name, entries] of retros) {
@@ -569,21 +635,64 @@ export function ingestTask(cwd: string, task: string) {
     }
   }
 
-  // Claim the journal folder for this repository before copying into it.
-  const identity = repositoryIdentity(root);
-  const owner = `${journal}/halvard/repository`;
-  if (
-    !createVault(vault, owner, `${identity}\n`) &&
-    readFileSync(join(vault, owner), 'utf8').trim() !== identity
-  ) {
-    throw new Error(`${journal} holds ${task} from another repository; rename one of the tasks`);
+  // On a case-insensitive vault, cart and CART, or an earlier Plan.md and a new plan.md, would
+  // share one entry; every entry on the way must carry the exact name.
+  const owner = 'halvard/repository';
+  const bound = 'halvard/task-file';
+  const listed = new Map<string, string[]>();
+  for (const to of [...paths, owner, bound]) {
+    let dir = join(vault, space, 'raw/journals');
+    for (const name of [repo, task, ...to.split('/')]) {
+      if (!listed.has(dir)) {
+        listed.set(
+          dir,
+          lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(dir) : [],
+        );
+      }
+      const alias = listed.get(dir)!.find((entry) => entry !== name && fold(entry) === fold(name));
+      if (alias) {
+        throw new Error(
+          `${join(dir, alias)} is already in the vault, and ${name} would replace it`,
+        );
+      }
+      dir = join(dir, name);
+    }
   }
+
+  // The log is opened before anything is written, so a log that cannot take its line stops
+  // the ingest first.
+  const log = openSync(appendTarget(vault, `${space}/log.md`), 'a', 0o600);
   const copied: string[] = [];
   const unchanged: string[] = [];
-  for (const [to, file] of plan) {
-    (writeVault(vault, `${journal}/${to}`, file.data) ? copied : unchanged).push(file.from);
+  try {
+    // Claim the journal folder for this repository and task file before copying into it.
+    if (
+      !createVault(vault, `${journal}/${owner}`, `${identity}\n`) &&
+      readFileSync(join(vault, journal, owner), 'utf8').trim() !== identity
+    ) {
+      throw new Error(`${journal} holds ${task} from another repository; rename one of the tasks`);
+    }
+    if (
+      taskPath &&
+      !createVault(vault, `${journal}/${bound}`, `${taskPath}\n`) &&
+      readFileSync(join(vault, journal, bound), 'utf8').trim() !== taskPath
+    ) {
+      throw new Error(
+        `${journal} holds the task file ${readFileSync(join(vault, journal, bound), 'utf8').trim()}, not ${taskPath}; rename one of the tasks`,
+      );
+    }
+    try {
+      for (const [to, file] of plan) {
+        (writeVault(vault, `${journal}/${to}`, file.data) ? copied : unchanged).push(file.from);
+      }
+    } catch (err) {
+      if (!copied.length) throw err;
+      throw new Error(`${(err as Error).message}; copied before it stopped: ${copied.join(', ')}`);
+    }
+    writeSync(log, `\n## [${today()}] ingest | ${task} (${repo})\n`);
+  } finally {
+    closeSync(log);
   }
-  appendVault(vault, `${space}/log.md`, `\n## [${today()}] ingest | ${task} (${repo})\n`);
   // A local task id is unique only within its repository, and two repositories can share
   // a folder name.
   const page = TRACKER_KEY.test(task) ? task : `${repo}-${identity.slice(0, 6)}--${task}`;
@@ -650,11 +759,14 @@ export function commitVault(message: string, cwd?: string) {
   const config = journalConfig();
   const vault = checkVault(vaultPath(config, repositoryOf(cwd)));
   const target = config.push ? pushTarget(vault, config) : null;
-  const paths = [MARKER, 'CLAUDE.md', 'AGENTS.md', ...spaces(config)].filter((path) =>
-    existsSync(join(vault, path)),
-  );
-  const ours = (file: string) => paths.some((path) => file === path || file.startsWith(`${path}/`));
+  const journal = [MARKER, 'CLAUDE.md', 'AGENTS.md', ...spaces(config)];
+  const ours = (file: string) =>
+    journal.some((path) => file === path || file.startsWith(`${path}/`));
   const list = (args: string[]) => vaultGit(vault, args).split('\0').filter(Boolean);
+  // A journal path deleted from the worktree is still staged while Git tracks it.
+  const paths = journal.filter(
+    (path) => existsSync(join(vault, path)) || list(['ls-files', '-z', '--', path]).length,
+  );
   // Without rename detection a staged rename shows both its old and its new path, and
   // without submodule ignoring a staged gitlink always shows.
   const staged = () =>
@@ -668,6 +780,22 @@ export function commitVault(message: string, cwd?: string) {
     }
   };
   outside();
+  // An ignore rule would silently leave a page or copy out of the commit. Halvard writes no
+  // dotfile there but .gitkeep, so ignored dotfiles such as .DS_Store may stay out.
+  const hidden = list([
+    'ls-files',
+    '-z',
+    '--others',
+    '--ignored',
+    '--exclude-standard',
+    '--',
+    ...paths,
+  ]).filter((file) => !file.split('/').some((part) => part.startsWith('.')));
+  if (hidden.length) {
+    throw new Error(
+      `Git ignores journal files the commit would leave out (${hidden.slice(0, 5).join(', ')}); remove the ignore rule or the files`,
+    );
+  }
   // Git refuses to add a path its ignore rules exclude, so those stay out of the commit.
   const ignored = spawnSync('git', ['check-ignore', '-z', '--stdin'], {
     cwd: vault,
@@ -688,7 +816,7 @@ export function commitVault(message: string, cwd?: string) {
     const { name, branch } = target;
     let published = false;
     try {
-      if (vaultGit(vault, ['ls-remote', '--heads', name, branch], 60000).trim()) {
+      if (vaultGit(vault, ['ls-remote', '--heads', name, `refs/heads/${branch}`], 60000).trim()) {
         vaultGit(vault, ['pull', '--rebase', '--quiet', name, branch], 120000);
         published = true;
       }
@@ -707,9 +835,51 @@ export function commitVault(message: string, cwd?: string) {
       : published
         ? Number(vaultGit(vault, ['rev-list', '--count', 'FETCH_HEAD..HEAD']).trim())
         : 1;
+    // A push sends every unpublished commit, so each must change only journal paths: an
+    // adopted vault can hold earlier commits of other files.
+    if (ahead) {
+      const commits = vaultGit(vault, ['rev-list', published ? 'FETCH_HEAD..HEAD' : 'HEAD']);
+      const changed = spawnSync(
+        'git',
+        [
+          'diff-tree',
+          '--stdin',
+          '--no-commit-id',
+          '-r',
+          '-m',
+          '--root',
+          '--no-renames',
+          '--name-only',
+          '-z',
+        ],
+        { cwd: vault, encoding: 'utf8', input: commits, maxBuffer: 64 * 1024 * 1024 },
+      );
+      if (changed.status !== 0) {
+        throw new Error(`cannot list the commits to push: ${changed.stderr.trim()}`);
+      }
+      const foreign = [...new Set(changed.stdout.split('\0').filter(Boolean))].filter(
+        (file) => !ours(file),
+      );
+      if (foreign.length) {
+        throw new Error(
+          `${committed ? 'committed locally, but ' : ''}the push would publish commits that change files outside the journal (${foreign.slice(0, 5).join(', ')}); publish or drop those commits yourself, then commit again`,
+        );
+      }
+    }
     try {
       if (ahead) {
-        vaultGit(vault, ['push', '--quiet', name, `${branch}:${branch}`], 120000);
+        // Only the branch: push.followTags would also send tags and their messages.
+        vaultGit(
+          vault,
+          [
+            'push',
+            '--quiet',
+            '--no-follow-tags',
+            name,
+            `refs/heads/${branch}:refs/heads/${branch}`,
+          ],
+          120000,
+        );
         pushed = true;
       }
     } catch (err) {
@@ -739,9 +909,10 @@ export function namedTaskFile(project: Project, path: string | undefined) {
 
 const MILESTONES = ['gate', 'review', 'done'] as const;
 
-// Milestones the task reached that the agent was not yet told to journal. Each is claimed
-// once per start of the task by creating a file in the task's run-log folder, which agents
-// cannot write; only a successful claim produces a reminder.
+// Milestones the task reached that the agent was not yet told to journal. The task's run log,
+// which agents cannot write, records each reminder as a journal-offer event per start of the
+// task. Two hooks at once both claim a file in the run-log folder first, so only one of them
+// reminds; an offer recorded before starts were logged counts for every start.
 // A call whose outcome is unknown, such as a Cursor shell command, proves a gate or review
 // pass only while that pass is the latest result of its kind and was just recorded.
 const RECENT = 2 * 60 * 1000;
@@ -760,13 +931,22 @@ export function journalMilestone(
   const file = namedTaskFile(project, named) ?? branchTaskFile(project);
   if (!file) return null;
   const task = basename(file, '.md');
-  if (!TASK_ID.test(task)) return null;
+  // The run log keeps a task's events only under a lowercase slug, the ids task-start makes;
+  // a task file named otherwise has no events to read or record an offer in.
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(task) || task.length > 64) return null;
   const path = resolve(project.root, file);
   if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return null;
   const content = readFileSync(path, 'utf8');
   const reached = new Set<string>();
   const logs = existingLogDirectory(project.root);
   const latest: Record<string, Record<string, unknown>> = {};
+  // Read again after recording, when the first offer may have created the log folder.
+  const offers = () => {
+    const current = existingLogDirectory(project.root);
+    return (current ? readEvents(eventFile(current, task)) : [])
+      .filter((event) => event.kind === 'journal-offer')
+      .map((event) => event as unknown as Record<string, unknown>);
+  };
   for (const event of logs ? readEvents(eventFile(logs, task)) : []) {
     const fields = event as unknown as Record<string, unknown>;
     const passed =
@@ -788,20 +968,33 @@ export function journalMilestone(
   if (status && isDone(status, project.config.doneMarker)) reached.add('done');
   if (!reached.size) return null;
   const start = content.match(/"base":"([a-f0-9]{12})/)?.[1] ?? 'unstarted';
+  const offered = (name: string, recorded = offers()) =>
+    recorded.some((offer) => offer.milestone === name && (offer.start ?? start) === start);
   const claims = join(repoLogDirectory(project.root), task);
   mkdirSync(claims, { recursive: true, mode: 0o700 });
-  const fresh = MILESTONES.filter((name) => {
-    if (!reached.has(name)) return false;
+  const claim = (name: string) => join(claims, `journal-${name}-${start}.claim`);
+  const before = offers();
+  const claimed = MILESTONES.filter((name) => {
+    if (!reached.has(name) || offered(name, before)) return false;
     try {
-      const claim = join(claims, `journal-${name}-${start}.claim`);
-      writeFileSync(claim, `${new Date().toISOString()}\n`, { flag: 'wx', mode: 0o600 });
+      writeFileSync(claim(name), `${new Date().toISOString()}\n`, { flag: 'wx', mode: 0o600 });
       return true;
     } catch {
       return false;
     }
   });
+  for (const milestone of claimed) {
+    logEvent(project, 'journal-offer', { harness, task, milestone, start });
+  }
+  // The log writer never fails a hook, so an offer it could not record releases its claim
+  // and the next hook tries again.
+  const after = offers();
+  const fresh = claimed.filter((name) => {
+    if (offered(name, after)) return true;
+    rmSync(claim(name), { force: true });
+    return false;
+  });
   if (!fresh.length) return null;
-  for (const milestone of fresh) logEvent(project, 'journal-offer', { harness, task, milestone });
   const names = { gate: 'a passing gate', review: 'a passing review', done: 'done' };
-  return `Halvard journal: task ${task} reached ${fresh.map((name) => names[name]).join(', ')}. Load the halvard-journal skill and run its ingest for ${task} now.`;
+  return `Halvard journal: task ${task} reached ${fresh.map((name) => names[name]).join(', ')}. Load the halvard-journal skill and run its ingest for ${file} now.`;
 }

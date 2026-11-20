@@ -1,6 +1,14 @@
-import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { resolve } from 'node:path';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 // Halvard keeps everything it writes for you under one hidden folder:
 //
@@ -169,3 +177,28 @@ export function legacyData(home = homedir()) {
   }
   return found;
 }
+
+// The location a write reaches: the real path of the nearest existing
+// ancestor, following a dangling symlink to the file it would create.
+export function physicalPath(absolute: string) {
+  for (let hops = 0; hops < 40; hops++) {
+    let parent = absolute;
+    while (!existsSync(parent) && !lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      parent = dirname(parent);
+    }
+    if (existsSync(parent)) return resolve(realpathSync(parent), relative(parent, absolute));
+    absolute = resolve(dirname(parent), readlinkSync(parent), relative(parent, absolute));
+  }
+  throw new Error('too many levels of symbolic links');
+}
+
+export function inside(root: string, file: string) {
+  const rel = relative(root, file);
+  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+// Workflow state lives in the temporary folder, under the current name and the earlier one;
+// uninstall.sh removes both.
+export const stateRoot = () => resolve(tmpdir(), `halvard-${process.getuid?.() ?? 'user'}`);
+export const legacyStateRoot = () =>
+  resolve(tmpdir(), `agent-workflow-${process.getuid?.() ?? 'user'}`);

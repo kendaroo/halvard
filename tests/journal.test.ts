@@ -3,7 +3,9 @@ import './environment.ts';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -16,13 +18,20 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { handle } from '../core/runtime.ts';
 import { toHookPayload } from '../core/harnesses/index.ts';
 import { journalSettings } from '../core/config/journal.ts';
 import { personalSettings } from '../core/config/workflow.ts';
-import { dataRoot, personalRoot, retroLogRoot, workspaceRoot } from '../core/config/paths.ts';
+import {
+  dataRoot,
+  legacyStateRoot,
+  personalRoot,
+  retroLogRoot,
+  stateRoot,
+  workspaceRoot,
+} from '../core/config/paths.ts';
 import { loadProject } from '../core/project.ts';
 import { repoLogDirectory, writeEvent } from '../core/events.ts';
 import { startTask } from '../core/workflow/tasks.ts';
@@ -34,8 +43,11 @@ import {
   ingestTask,
   initVault,
   journalMilestone,
+  repositoryIdentity,
   retroEntries,
+  retroHeading,
 } from '../core/workflow/journal.ts';
+import { retroEvents } from '../core/workflow/retro.ts';
 
 const identity = ['-c', 'user.name=F', '-c', 'user.email=f@example.invalid'];
 const git = (cwd: string, args: string[]) =>
@@ -99,9 +111,19 @@ test('the journal setting is validated and stays personal', (t) => {
     [{ vault: '/v', push: 'yes' }, /push must be boolean/],
     [{ vault: '/v', source: '../notes' }, /relative directory/],
     [{ vault: '/v', remote: '--upload-pack=x' }, /git URL/],
+    // Git resolves a relative remote from wherever it runs, so clone and push would differ.
+    [{ vault: '/v', remote: '../remote.git' }, /absolute path/],
+    [{ vault: '/v', remote: 'remote.git' }, /absolute path/],
   ] as const) {
     assert.throws(() => journalSettings(input), message);
   }
+  for (const remote of ['git@github.com:me/brain.git', 'https://example.invalid/b.git', '/r.git']) {
+    assert.equal(journalSettings({ vault: '/v', remote }).remote, remote);
+  }
+  assert.equal(
+    journalSettings({ vault: '/v', remote: '~/r.git' }).remote,
+    resolve(homedir(), 'r.git'),
+  );
   assert.equal(personalSettings({}).journal, null);
   assert.equal(personalSettings({ journal: { vault: '/v' } }).journal!.vault, '/v');
   const root = repo(t);
@@ -144,7 +166,7 @@ test('journal-init creates each space, adopts a plain folder and never overwrite
   assert.equal(readFileSync(join(notes, 'idea.md'), 'utf8'), 'idea\n');
 });
 
-test("the vault stays out of Halvard's data folders, links included", (t) => {
+test("personal.json rejects a vault in or around Halvard's data folders, links included", (t) => {
   // A link to Halvard's data counts as Halvard's data, even when the vault does not exist yet.
   const link = join(temp(t, 'journal-link-'), 'data');
   symlinkSync(dataRoot(), link);
@@ -153,21 +175,19 @@ test("the vault stays out of Halvard's data folders, links included", (t) => {
     join(workspaceRoot(), 'brain'),
     dirname(dataRoot()),
     join(link, 'brain'),
+    // A case-insensitive filesystem would put these inside the data folder, which need
+    // not exist yet.
+    join(dirname(dataRoot()), basename(dataRoot()).toUpperCase(), 'brain'),
+    join(dataRoot().toUpperCase(), 'missing', 'brain'),
+    // uninstall.sh removes the state folders even without --purge.
+    join(stateRoot(), 'brain'),
+    join(legacyStateRoot(), 'brain'),
   ]) {
-    personal(t, { vault: path });
-    assert.throws(() => initVault(), /data folders/, path);
+    assert.throws(() => personalSettings({ journal: { vault: path } }), /data folders/, path);
   }
-  // personal.json still loads for everything else, and no reminder points at that vault.
   const root = repo(t);
-  startTask(root, { id: 'cart', title: 'Cart', author: 'claude' });
-  const task = join(root, 'docs/tasks/cart.md');
-  writeFileSync(task, readFileSync(task, 'utf8').replace('**Status:** open.', '**Status:** done.'));
-  assert.equal(journalMilestone(loadProject(root), 'claude', 'docs/tasks/cart.md'), null);
-  personal(t, { vault: join(temp(t, 'journal-vault-'), 'brain') });
-  assert.match(
-    journalMilestone(loadProject(root), 'claude', 'docs/tasks/cart.md') ?? '',
-    /reached done/,
-  );
+  personal(t, { vault: join(dataRoot(), 'brain') });
+  assert.throws(() => loadProject(root), /data folders/);
 });
 
 test('journal-init adopts an existing Git repository only when told to', (t) => {
@@ -266,16 +286,28 @@ test('ingest copies notes, team files, run log and retro entries, never deleting
   const team = join(workspaceRoot(), 'shop/cart');
   writeFileSync(join(team, 'codex-review-round1.md'), 'review\n');
   writeFileSync(join(team, 'gate-1.log'), 'TOKEN=abc\n');
+  // The note matcher takes any extension, but not a longer key.
+  writeFileSync(join(root, 'docs/tickets/cart.txt'), 'plain notes\n');
+  // A line feed after the separator is still part of a note's name.
+  writeFileSync(join(root, 'docs/tickets/cart-\nqa.md'), 'odd name\n');
+  // A reviewer writes finding locations, so only their severities reach the vault.
+  writeEvent(root, 'review', {
+    task: 'cart',
+    verdict: 'blocked',
+    findings: [{ severity: 'blocking', location: 'TOKEN=abc' }],
+  });
+  writeFileSync(join(root, 'docs/tickets/cart2.md'), 'another ticket\n');
   mkdirSync(retroLogRoot(), { recursive: true });
   const retroLog = join(retroLogRoot(), 'claude-retro-log.md');
+  const heading = retroHeading(root, 'cart');
   writeFileSync(
     retroLog,
-    '# Retro log\n\n## 2026-11-20 shop cart\n\n- gate-flake: note\n\n## 2026-11-20 shop cart-v2\n\n- near match\n\n## 2026-11-20 shop other\n\n- unrelated\n',
+    `# Retro log\n\n## 2026-11-20 ${heading}\n\n- gate-flake: note\n\n## 2026-11-20 ${retroHeading(root, 'cart-v2')}\n\n- near match\n\n## 2026-11-20 | repo: shop | task: cart | id: 0123456789abcdef\n\n- another checkout named shop\n\n## 2026-11-20 shop cart\n\n- no repository id\n`,
   );
   t.after(() => rmSync(retroLog, { force: true }));
   // A retro log that migrate has not moved yet still counts.
   const legacy = join(workspaceRoot(), 'pi-retro-log.md');
-  writeFileSync(legacy, '## 2026-11-19 shop cart\n\n- from pi\n');
+  writeFileSync(legacy, `## 2026-11-19 ${heading}\n\n- from pi\n`);
   t.after(() => rmSync(legacy, { force: true }));
 
   const first = ingestTask(root, 'cart');
@@ -289,6 +321,9 @@ test('ingest copies notes, team files, run log and retro entries, never deleting
   );
   assert.equal(readFileSync(join(dest, '01-plan.md'), 'utf8'), 'plan v1\n');
   assert.equal(readFileSync(join(dest, 'cart-qa.md'), 'utf8'), 'qa notes\n');
+  assert.equal(readFileSync(join(dest, 'cart.txt'), 'utf8'), 'plain notes\n');
+  assert.equal(readFileSync(join(dest, 'cart-\nqa.md'), 'utf8'), 'odd name\n');
+  assert.equal(existsSync(join(dest, 'cart2.md')), false);
   assert.equal(existsSync(join(dest, 'cartography.md')), false);
   assert.equal(existsSync(join(dest, '02-link.md')), false);
   assert.equal(readFileSync(join(dest, 'halvard/team/codex-review-round1.md'), 'utf8'), 'review\n');
@@ -297,10 +332,18 @@ test('ingest copies notes, team files, run log and retro entries, never deleting
   const events = readFileSync(join(dest, 'halvard/events.jsonl'), 'utf8');
   assert.match(events, /"kind":"gate"/);
   // Session keys and reasons stay in Halvard's log.
-  assert.doesNotMatch(events, /"session"|"reason"|"step"/);
+  assert.doesNotMatch(events, /"session"|"reason"|"step"|TOKEN/);
+  assert.match(events, /"findings":\["blocking"\]/);
   const retro = readFileSync(join(dest, 'halvard/retro/claude.md'), 'utf8');
   assert.match(retro, /gate-flake/);
-  assert.doesNotMatch(retro, /near match|unrelated/);
+  assert.doesNotMatch(retro, /near match|another checkout|no repository id/);
+  // An entry without a repository id may be another checkout's, so it is only reported.
+  assert.deepEqual(
+    first.skipped.filter((line) => line.startsWith('retro-logs/')),
+    [
+      `retro-logs/claude-retro-log.md: 1 entries naming shop and cart without a repository id; end each heading with "| id: ${repositoryIdentity(root)}" if it is this repository's`,
+    ],
+  );
   assert.match(readFileSync(join(dest, 'halvard/retro/pi.md'), 'utf8'), /from pi/);
   // The repository is named by a digest, never by its folder or remote.
   assert.match(readFileSync(join(dest, 'halvard/repository'), 'utf8'), /^[0-9a-f]{16}\n$/);
@@ -444,6 +487,15 @@ test('journal-commit commits only the journal and pushes only with push set', (t
   assert.throws(() => commitVault('x'), /rewrites journal.remote/);
   assert.equal(git(path, ['remote']).trim(), '');
   git(path, ['config', '--unset', `url.${join(dir, 'elsewhere.git')}.insteadOf`]);
+  // The first push would also publish the earlier commit of private.txt, so it stops.
+  assert.throws(
+    () => commitVault('first push'),
+    /committed locally, but the push would publish commits that change files outside the journal \(private\.txt\)/,
+  );
+  assert.equal(git(remote, ['for-each-ref']).trim(), '');
+  // Once the user publishes that history, journal-commit publishes the commits after it.
+  const branch = git(path, ['symbolic-ref', '--short', 'HEAD']).trim();
+  git(path, ['push', '-q', 'origin', `HEAD~2:refs/heads/${branch}`]);
   const retry = commitVault('first push');
   assert.equal(retry.pushed, true);
   assert.match(git(remote, ['log', '--oneline', '--all']), /local/);
@@ -476,12 +528,16 @@ test('journal-commit handles adopted vaults with unusual Git setups', (t) => {
   git(dir, ['init', '-q', '--bare', remote]);
   const path = vault(t);
   personal(t, { vault: path, push: true, remote });
-  // Local ignore rules leave nothing to stage, so the branch stays unborn.
+  // An ignore rule would leave journal files out of the commit, so nothing is committed.
   writeFileSync(join(path, '.git/info/exclude'), '*\n');
-  const unborn = commitVault('nothing yet');
-  assert.equal(unborn.note, 'nothing to commit');
-  assert.equal(unborn.pushed, false);
-  writeFileSync(join(path, '.git/info/exclude'), '');
+  assert.throws(
+    () => commitVault('nothing yet'),
+    /Git ignores journal files the commit would leave out \(AGENTS\.md, CLAUDE\.md/,
+  );
+  assert.throws(() => git(path, ['rev-parse', '--verify', '-q', 'HEAD']));
+  // Ignored dotfiles, such as .DS_Store, may stay out.
+  writeFileSync(join(path, '.git/info/exclude'), '.DS_Store\n');
+  writeFileSync(join(path, 'personal/.DS_Store'), 'finder\n');
 
   // A staged gitlink outside the journal shows even when Git ignores submodules.
   git(path, ['config', 'diff.ignoreSubmodules', 'all']);
@@ -493,7 +549,12 @@ test('journal-commit handles adopted vaults with unusual Git setups', (t) => {
   // A fetch refspec that keeps the branch outside refs/remotes still publishes and retries.
   assert.equal(git(path, ['remote', 'get-url', 'origin']).trim(), remote);
   git(path, ['config', 'remote.origin.fetch', '+refs/heads/*:refs/custom/*']);
+  // push.followTags would publish an annotated tag and its message with the branch.
+  git(path, ['config', 'push.followTags', 'true']);
+  git(path, ['commit', '-q', '--allow-empty', '-m', 'tagged']);
+  git(path, ['tag', '-a', 'private', '-m', 'private message']);
   assert.equal(commitVault('first').pushed, true);
+  assert.equal(git(path, ['ls-remote', '--tags', 'origin']).trim(), '');
   writeFileSync(join(path, 'personal/wiki/now.md'), 'second\n');
   const second = commitVault('second');
   assert.equal(second.pushed, true);
@@ -611,11 +672,20 @@ test('a review command reminds about the task it names, whatever its session', a
     },
   });
   assert.match(result.context ?? '', /task older reached a passing review/);
-  assert.ok(
-    readdirSync(join(repoLogDirectory(root), 'older')).some((name) =>
-      /^journal-review-[0-9a-f]{12}\.claim$/.test(name),
-    ),
+  assert.match(
+    readFileSync(join(repoLogDirectory(root), 'older/events.jsonl'), 'utf8'),
+    /"kind":"journal-offer".*"milestone":"review"/,
   );
+  const again = await handle('claude', {
+    cwd: root,
+    session_id: 'lead',
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Bash',
+    tool_input: {
+      command: `${runner} review docs/tasks/older.md --author codex --reviewer claude --round 1 --gate-session dev-key`,
+    },
+  });
+  assert.equal(again.context, undefined);
   // A review wrapper names its task too.
   mkdirSync(join(root, 'scripts'));
   writeFileSync(join(root, 'scripts/review.sh'), '#!/bin/sh\n');
@@ -714,24 +784,205 @@ test('the guard runs the journal commands on a protected branch but not in read-
   }
 });
 
-test('retro entries are the sections whose heading names the repository and task', () => {
-  const text =
-    '# Log\n\n## 2026-01-01 shop cart\n\nA\n\n### detail\n\nB\n\n## 2026-01-02 shop cart-v2\n\nC\n\n### shop cart\n\nnot an entry\n\n## 2026-01-03 shopfront cart\n\nD\n';
-  assert.equal(
-    retroEntries(text, 'shop', 'cart'),
-    '## 2026-01-01 shop cart\n\nA\n\n### detail\n\nB',
-  );
-  assert.equal(retroEntries(text, 'shop', 'missing'), '');
+test('retro entries are the sections whose heading names the repository id and task', () => {
+  const id = '0123456789abcdef';
+  const other = 'fedcba9876543210';
+  // The retro skill's heading matches on its id and task, a repository name may hold
+  // spaces, and a dated subsection stays inside.
+  const text = `# Log\n\n## 2026-02-01 | repo: my shop | task: cart | id: ${id}\n\nE\n\n### 2026-02-02 follow-up\n\nF\n\n## 2026-02-03 | repo: my shop | task: cart | id: ${other}\n\nG\n\n## 2026-02-04 | repo: my shop | task: cart-v2 | id: ${id}\n\nH\n`;
+  assert.deepEqual(retroEntries(text, 'my shop', 'cart', id), {
+    text: `## 2026-02-01 | repo: my shop | task: cart | id: ${id}\n\nE\n\n### 2026-02-02 follow-up\n\nF`,
+    unattributed: 0,
+  });
+  assert.deepEqual(retroEntries(text, 'my shop', 'missing', id), { text: '', unattributed: 0 });
 
-  // The retro skill's heading matches on its fields, and a dated subsection stays inside.
-  const structured =
-    '## 2026-02-01 | repo: shop | task: cart\n\nE\n\n### 2026-02-02 follow-up\n\nF\n\n## 2026-02-03 | repo: cart | task: shop\n\nG\n\n## 2026-02-04 shop cart shop\n\nH\n';
+  // Headings without an id are counted when they name the repository and task, never kept.
+  const legacy =
+    '# Log\n\n## 2026-01-01 shop cart\n\nA\n\n## 2026-01-02 shop cart-v2\n\nC\n\n### shop cart\n\nnot an entry\n\n## 2026-01-03 shopfront cart\n\nD\n\n## 2026-01-04 | repo: shop | task: cart\n\nE\n\n## 2026-01-05 shop cart shop\n\nF\n';
+  assert.deepEqual(retroEntries(legacy, 'shop', 'cart', id), { text: '', unattributed: 2 });
+});
+
+test('retro-events prints the heading that ingest finds the entry by', async (t) => {
+  const root = repo(t);
+  startTask(root, { id: 'cart', title: 'Cart', author: 'claude' });
+  const heading = (await retroEvents(root, 'cart')).retroHeading;
   assert.equal(
-    retroEntries(structured, 'shop', 'cart'),
-    '## 2026-02-01 | repo: shop | task: cart\n\nE\n\n### 2026-02-02 follow-up\n\nF',
+    heading,
+    `## <YYYY-MM-DD> | repo: shop | task: cart | id: ${repositoryIdentity(root)}`,
   );
+  const entry = `${heading.replace('<YYYY-MM-DD>', '2026-02-01')}\n\nE`;
+  assert.equal(retroEntries(entry, 'shop', 'cart', repositoryIdentity(root)).text, entry);
+});
+
+test('ingest finds the task file under any task-file pattern and refuses an ambiguous id', (t) => {
+  const root = repo(t);
+  const path = vault(t);
+  startTask(root, { id: 'cart', title: 'Cart', author: 'claude' });
+  const content = readFileSync(join(root, 'docs/tasks/cart.md'), 'utf8');
+  mkdirSync(join(root, 'tasks/2026'), { recursive: true });
+  writeFileSync(join(root, 'tasks/2026/cart.md'), content.replace('# Cart', '# Nested'));
+  assert.throws(
+    () => ingestTask(root, 'cart'),
+    /cart names several task files \((?=.*docs\/tasks\/cart\.md)(?=.*tasks\/2026\/cart\.md).*\); pass the task file/,
+  );
+  const dest = join(path, 'personal/raw/journals/shop/cart/halvard/task.md');
+  ingestTask(root, 'tasks/2026/cart.md');
+  assert.match(readFileSync(dest, 'utf8'), /# Nested/);
+  // The other task file of that name would overwrite this journal, so it stops.
+  assert.throws(
+    () => ingestTask(root, 'docs/tasks/cart.md'),
+    /holds the task file tasks\/2026\/cart\.md, not docs\/tasks\/cart\.md/,
+  );
+  assert.match(readFileSync(dest, 'utf8'), /# Nested/);
+  // A dot-folder under a pattern holds task files too.
+  mkdirSync(join(root, 'tasks/.archive'));
+  writeFileSync(join(root, 'tasks/.archive/old.md'), content.replace('# Cart', '# Old'));
+  writeFileSync(join(root, 'docs/tasks/old.md'), content.replace('# Cart', '# Old too'));
+  assert.throws(() => ingestTask(root, 'old'), /tasks\/\.archive\/old\.md/);
+  rmSync(join(root, 'docs/tasks/old.md'));
+  ingestTask(root, 'old');
+  assert.match(
+    readFileSync(join(path, 'personal/raw/journals/shop/old/halvard/task.md'), 'utf8'),
+    /# Old/,
+  );
+  // With one task file of that name left, the id finds it wherever it is.
+  rmSync(join(root, 'docs/tasks/cart.md'));
+  writeFileSync(join(root, 'tasks/2026/cart.md'), content.replace('# Cart', '# Nested again'));
+  ingestTask(root, 'cart');
+  assert.match(readFileSync(dest, 'utf8'), /# Nested again/);
+  // The hook names the task file, so the agent ingests that one.
+  writeFileSync(
+    join(root, 'tasks/2026/cart.md'),
+    content.replace('**Status:** open.', '**Status:** done.'),
+  );
+  assert.match(
+    journalMilestone(loadProject(root), 'claude', 'tasks/2026/cart.md') ?? '',
+    /run its ingest for tasks\/2026\/cart\.md now/,
+  );
+});
+
+test('a journal folder whose name differs only in case stops ingest before writing', (t) => {
+  const root = repo(t);
+  const path = vault(t, { source: 'docs/tickets' });
+  mkdirSync(join(root, 'docs/tickets'), { recursive: true });
+  writeFileSync(join(root, 'docs/tickets/cart.md'), 'lower\n');
+  const other = join(path, 'personal/raw/journals/shop/CART');
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, 'CART.md'), 'upper\n');
+  assert.throws(
+    () => ingestTask(root, 'cart'),
+    /shop\/CART is already in the vault, and cart would replace it/,
+  );
+  assert.deepEqual(readdirSync(other), ['CART.md']);
+  assert.doesNotMatch(readFileSync(join(path, 'personal/log.md'), 'utf8'), /ingest \| cart/);
+
+  // A note kept from an earlier ingest is not replaced by one spelled differently.
+  rmSync(other, { recursive: true });
+  mkdirSync(join(root, 'docs/tickets/cart'));
+  writeFileSync(join(root, 'docs/tickets/cart/Plan.md'), 'first\n');
+  ingestTask(root, 'cart');
+  rmSync(join(root, 'docs/tickets/cart/Plan.md'));
+  writeFileSync(join(root, 'docs/tickets/cart/plan.md'), 'second\n');
+  assert.throws(() => ingestTask(root, 'cart'), /Plan\.md is already in the vault, and plan\.md/);
   assert.equal(
-    retroEntries(structured, 'cart', 'shop'),
-    '## 2026-02-03 | repo: cart | task: shop\n\nG',
+    readFileSync(join(path, 'personal/raw/journals/shop/cart/Plan.md'), 'utf8'),
+    'first\n',
   );
+});
+
+test('two checkouts with the same relative origin have different repository ids', (t) => {
+  const first = repo(t);
+  const second = repo(t);
+  for (const root of [first, second]) {
+    git(dirname(root), ['init', '-q', '--bare', 'origin.git']);
+    git(root, ['remote', 'add', 'origin', '../origin.git']);
+  }
+  assert.notEqual(repositoryIdentity(first), repositoryIdentity(second));
+  // A remote host ignores case; its path need not.
+  git(first, ['remote', 'set-url', 'origin', 'https://Example.invalid/me/brain.git']);
+  git(second, ['remote', 'set-url', 'origin', 'https://example.invalid/me/brain']);
+  assert.equal(repositoryIdentity(first), repositoryIdentity(second));
+  git(second, ['remote', 'set-url', 'origin', 'https://example.invalid/Me/brain']);
+  assert.notEqual(repositoryIdentity(first), repositoryIdentity(second));
+});
+
+test('ingest changes nothing when the space log cannot take its line', (t) => {
+  const root = repo(t);
+  const path = vault(t, { source: 'docs/tickets' });
+  mkdirSync(join(root, 'docs/tickets'), { recursive: true });
+  writeFileSync(join(root, 'docs/tickets/cart.md'), 'v1\n');
+  ingestTask(root, 'cart');
+  writeFileSync(join(root, 'docs/tickets/cart.md'), 'v2\n');
+  const link = join(temp(t, 'journal-link-'), 'log.md');
+  linkSync(join(path, 'personal/log.md'), link);
+  assert.throws(() => ingestTask(root, 'cart'), /not a single regular file/);
+  const dest = join(path, 'personal/raw/journals/shop/cart');
+  assert.equal(readFileSync(join(dest, 'cart.md'), 'utf8'), 'v1\n');
+  // A log that cannot be opened for appending stops it too.
+  rmSync(link);
+  chmodSync(join(path, 'personal/log.md'), 0o400);
+  assert.throws(() => ingestTask(root, 'cart'), /EACCES/);
+  chmodSync(join(path, 'personal/log.md'), 0o600);
+  assert.equal(readFileSync(join(dest, 'cart.md'), 'utf8'), 'v1\n');
+});
+
+test('ingest copies a note whose name is near the filesystem limit', (t) => {
+  const root = repo(t);
+  const path = vault(t, { source: 'docs/tickets' });
+  mkdirSync(join(root, 'docs/tickets'), { recursive: true });
+  const name = `cart-${'x'.repeat(245)}.md`;
+  writeFileSync(join(root, 'docs/tickets', name), 'long\n');
+  ingestTask(root, 'cart');
+  const dest = join(path, 'personal/raw/journals/shop/cart');
+  assert.equal(readFileSync(join(dest, name), 'utf8'), 'long\n');
+  assert.deepEqual(
+    readdirSync(dest).filter((entry) => entry.endsWith('.tmp')),
+    [],
+  );
+});
+
+test('a reminder the run log records is not repeated when its claim file is gone', (t) => {
+  const root = repo(t);
+  personal(t, { vault: join(temp(t, 'journal-vault-'), 'brain') });
+  startTask(root, { id: 'cart', title: 'Cart', author: 'claude' });
+  const task = join(root, 'docs/tasks/cart.md');
+  writeFileSync(task, readFileSync(task, 'utf8').replace('**Status:** open.', '**Status:** done.'));
+  const project = loadProject(root);
+  assert.match(journalMilestone(project, 'claude', 'docs/tasks/cart.md') ?? '', /reached done/);
+  const claims = join(repoLogDirectory(root), 'cart');
+  for (const name of readdirSync(claims).filter((name) => name.endsWith('.claim'))) {
+    rmSync(join(claims, name));
+  }
+  assert.equal(journalMilestone(project, 'claude', 'docs/tasks/cart.md'), null);
+});
+
+test('a reminder whose offer the run log could not record is tried again', (t) => {
+  const root = repo(t);
+  personal(t, { vault: join(temp(t, 'journal-vault-'), 'brain') });
+  startTask(root, { id: 'cart', title: 'Cart', author: 'claude' });
+  const task = join(root, 'docs/tasks/cart.md');
+  writeFileSync(task, readFileSync(task, 'utf8').replace('**Status:** open.', '**Status:** done.'));
+  const project = loadProject(root);
+  const log = join(repoLogDirectory(root), 'cart/events.jsonl');
+  writeFileSync(log, '', { flag: 'a' });
+  chmodSync(log, 0o400);
+  assert.equal(journalMilestone(project, 'claude', 'docs/tasks/cart.md'), null);
+  chmodSync(log, 0o600);
+  assert.match(journalMilestone(project, 'claude', 'docs/tasks/cart.md') ?? '', /reached done/);
+  // A task file the run log cannot name gets no reminder.
+  const ticket = join(root, 'docs/tasks/VIS-4804.md');
+  writeFileSync(ticket, readFileSync(task, 'utf8'));
+  assert.equal(journalMilestone(project, 'claude', 'docs/tasks/VIS-4804.md'), null);
+});
+
+test('journal-commit stages deleted journal paths', (t) => {
+  const path = vault(t);
+  assert.ok(commitVault('init').commit);
+  // A deletion already staged is the journal's own change.
+  git(path, ['rm', '-q', 'AGENTS.md']);
+  assert.ok(commitVault('drop agents').commit);
+  // So is a whole space deleted from the worktree.
+  rmSync(join(path, 'personal'), { recursive: true });
+  assert.ok(commitVault('drop personal').commit);
+  assert.equal(git(path, ['ls-files', 'personal', 'AGENTS.md']).trim(), '');
 });
