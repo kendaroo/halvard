@@ -198,6 +198,16 @@ fi
 
 section "$c_codex" "Codex"
 if command -v codex > /dev/null; then
+  # A marketplace whose clone is missing or broken makes every Codex listing fail, but
+  # Codex can still remove it. The settings step below drops its plugin tables.
+  if ! quietly codex plugin marketplace list --json; then
+    broken=$(cat "$out")
+    for market in $markets; do
+      case $broken in
+        *"\`$market\` at "*) step "removed the broken $market marketplace" codex plugin marketplace remove "$market" ;;
+      esac
+    done
+  fi
   list=$(listing codex plugin marketplace list --json)
   plugins=$(listing codex plugin list --json)
   expect "$list" "Array.isArray(j.marketplaces) && j.marketplaces.every((m) => typeof m?.name === 'string')" "codex plugin marketplace list"
