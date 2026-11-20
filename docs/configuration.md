@@ -2,7 +2,7 @@
 
 ## Project and personal settings
 
-Project settings live in `.halvard.json` at the Git repository root. A file in a subdirectory is ignored, and the guard protects it from edits; the root file applies. Personal settings live in `~/.halvard/config/personal.json`, and `HALVARD_HOME` points to another directory. Project settings win over personal ones, except that reviewers merge by provider and read-command lists add up.
+Project settings live in `.halvard.json` at the Git repository root. A file in a subdirectory is ignored, and the guard protects it from edits; the root file applies. Personal settings live in `~/.halvard/config/personal.json`, and `HALVARD_HOME` points to another directory. Only `personal.json` holds the [journal](#journal). Project settings win over personal ones, except that reviewers merge by provider and read-command lists add up.
 
 Start from [examples/project.json](../examples/project.json), or run `setup` to get a proposal for your project. The example gate is for a Node project, so replace it for other stacks. Neither install nor setup runs the checks it detects or installs a toolchain.
 
@@ -209,6 +209,50 @@ Briefs, reports and findings go there, never in a harness's own scratch director
 
 Claude Code and Codex may still ask before writing outside the project. `install-user` prints the settings to add: the workspace path in `permissions.additionalDirectories` for Claude, and in `writable_roots` under `[sandbox_workspace_write]` for Codex.
 
+## Journal
+
+The journal keeps a personal knowledge vault, a folder of Markdown outside every repository, current with your tasks. It follows Andrej Karpathy's [LLM Wiki pattern](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f): Halvard copies each task's raw material into the vault, and the agent maintains wiki pages from it. Set it in `personal.json` only; `.halvard.json` does not accept it.
+
+```json
+"journal": {
+  "vault": "~/second-brain",
+  "remote": "git@github.com:you/second-brain.git",
+  "spaces": { "work": ["~/work"] },
+  "defaultSpace": "personal",
+  "source": "docs/tickets",
+  "push": true
+}
+```
+
+| Key | Purpose |
+| --- | --- |
+| `vault` | Absolute or `~/` folder of the vault. It may not lie inside `~/.halvard`, which `uninstall.sh --purge` and `clean-history` delete. |
+| `remote` | Git URL. `journal-init` clones it when the vault folder is missing, so a second machine gets the same vault. It is also the only place `push` publishes to. |
+| `spaces` | Space name to the folders whose repositories feed it. A repository goes to the space of the deepest folder that holds it. |
+| `defaultSpace` | Space for every other repository. Default `personal`. |
+| `source` | Repository folder of ticket notes, for example `docs/tickets`. A task's notes are the folder named after it and the files named after it: the key followed by `.md` or by a character that is not a letter or digit, such as `VIS-4804-qa.md`. Unset, only the task directory's folder of that name counts, because one task id can begin another. |
+| `push` | Your standing approval for the agent to commit the vault's space folders and push them to `remote` after each ingest, without asking. It covers the vault only; code repositories still ask. Without it the agent shows the changed pages and commits only on your yes, and never pushes. Needs `remote`. Default `false`. |
+
+Each space is its own wiki with `raw/journals/<repo>/<task>/`, `raw/processed/`, `wiki/tickets/`, `wiki/now.md`, `index.md` and `log.md`, described by the schema `journal-init` writes to the vault's `CLAUDE.md`. Links never cross spaces, so each space's graph stays separate and a space can be removed on its own.
+
+`journal-init` creates the vault, clones `remote` when the folder is missing, or adopts the existing folder `vault` names, running `git init` in a plain folder. An existing Git repository becomes the vault only with `journal-init --adopt`, so a code checkout never does by accident. It checks that the folder is the top of its own Git repository before changing anything, clones with private permissions, then writes a `.halvard-vault` marker, makes the vault folder readable only by you, and never overwrites a file. It refuses a folder inside another Git repository, inside or around Halvard's data folders, or overlapping the repository it runs from. The other journal commands work only in a private folder with that marker at the top of its own Git repository, and refuse a vault that overlaps the repository they run from.
+
+`journal-ingest <task>` copies into `raw/journals/<repo>/<task>/` the notes at the folder's top and, under `halvard/`:
+
+- the task file;
+- the task workspace's Markdown and JSON files, when its `.repo` marker names this checkout; gate logs stay out, because they hold raw command lines and output;
+- the task's run-log events, keeping only time, kind, mode, harness, branch, task, gate result and seconds, review reviewer, round, verdict and findings, and the task and journal fields, so reasons, gate steps and session keys stay in Halvard's log;
+- its entries in the retro logs: dated headings that name the repository and the task as words of their own;
+- a digest of the repository's remote without credentials, or of its folder, which ties the journal folder to one repository without recording either.
+
+It reads only single-linked regular files inside their source folders, skips files over 5 MiB and lists them under `skipped`, plans every destination before writing, writes only through plain folders inside the vault with private permissions, replaces changed copies and never deletes one. It appends a line to the space's `log.md` and prints the ticket page to write: `<KEY>.md` for a tracker key such as `VIS-4804`, shared by every repository that works on it, and `<repo>--<task>.md` for a local task id.
+
+`journal-commit <message>` stages only the marker, `CLAUDE.md`, `AGENTS.md` and the space folders, refuses when anything else is already staged, and commits. With `push`, it first finds the vault remote whose fetch URL and every push URL are `remote`, or adds `remote` as `origin` when there is no `origin`, and stops before committing when neither works. It pulls the current branch with rebase and pushes any commits the remote does not have yet to the same branch, so running it again after a failed push finishes the push. A Git URL rewrite that sends the new `origin` elsewhere stops it too.
+
+The guard treats the three commands as writes outside the repository, so they run on protected branches, and denies them in plan, review and factory runs. Claude Code and Codex may still ask before an agent writes the vault's pages: add the vault folder to `permissions.additionalDirectories` for Claude and to `writable_roots` under `[sandbox_workspace_write]` for Codex, as for the workspace. Codex's patch tool edits only the repository and the task workspace, so a Codex agent writes vault pages with shell commands.
+
+While `journal` is set, the hook tells the agent once per task after its first passing gate, its first passing review and when its task file's status line reads done, to follow the `halvard-journal` skill. The task is the one a `review` or `task-done` command, a review wrapper call or an edited task file names, else the branch's task. Each reminder is claimed with a `journal-<milestone>-<base>.claim` file in the task's run-log folder before it is shown, so two hooks at once remind only once and a restarted task id is reminded afresh. Plan, review and factory runs leave the reminder for a later call. The skill runs the ingest, updates the ticket page, its project page and every other page that states the task's status, `now.md` and `index.md`, then commits. `halvard-retro` runs it again after appending a retro entry.
+
 ## Where Halvard keeps its data
 
 Everything Halvard writes for you lives in one hidden folder. Session state, the gate and review receipts and pending approvals, stays in the temp directory, because it must not outlive the session.
@@ -225,7 +269,7 @@ Only `~/.halvard/workspace` belongs in a harness sandbox grant. The guard denies
 
 ### Run log
 
-The hook and the `gate`, `review` and `task-*` commands append one JSON line per event to `~/.halvard/logs/<repo>/<task>/events.jsonl` while a task's branch is checked out, and to `~/.halvard/logs/<repo>/events.jsonl` otherwise. Events are `session` (a session started), `deny` and `ask` (the guard's decision and reason), `approval`, `gate` (passed or not, with the reason and seconds), `review` (reviewer, round, verdict and finding severities), `skill` (the name of a skill a finished tool call loaded, through Claude's Skill tool or a read of its `SKILL.md`), and `task-start`, `task-handoff` and `task-done`. Each names the time, harness, session key, branch, task and mode: `solo`, or `team` for a task started with `task-start --team`. The session key is a digest; the harness's session id, prompts, commands and file contents are never written. A hook error is logged as a denial with the reason `hook error`, and a denial from a workflow extension with the reason `workflow extension`, because their own messages can quote paths or commands. A log that cannot be written never changes a decision. `retro-events` reads it for every harness, Grok and Cursor included. A factory run keeps its own event log in its job folder. Logs are kept until you delete them. While Halvard's data is still in the earlier folders, nothing is logged; run `migrate` first.
+The hook and the `gate`, `review` and `task-*` commands append one JSON line per event to `~/.halvard/logs/<repo>/<task>/events.jsonl` while a task's branch is checked out, and to `~/.halvard/logs/<repo>/events.jsonl` otherwise. Events are `session` (a session started), `deny` and `ask` (the guard's decision and reason), `approval`, `gate` (passed or not, with the reason and seconds), `review` (reviewer, round, verdict and finding severities), `skill` (the name of a skill a finished tool call loaded, through Claude's Skill tool or a read of its `SKILL.md`), `task-start`, `task-handoff` and `task-done`, and `journal-offer` (the hook told the agent to journal a milestone). Each names the time, harness, session key, branch, task and mode: `solo`, or `team` for a task started with `task-start --team`. The session key is a digest; the harness's session id, prompts, commands and file contents are never written. A hook error is logged as a denial with the reason `hook error`, and a denial from a workflow extension with the reason `workflow extension`, because their own messages can quote paths or commands. A log that cannot be written never changes a decision. `retro-events` reads it for every harness, Grok and Cursor included. A factory run keeps its own event log in its job folder. Logs are kept until you delete them. While Halvard's data is still in the earlier folders, nothing is logged; run `migrate` first.
 
 ### Metrics
 

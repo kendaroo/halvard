@@ -39,6 +39,10 @@ const help = `halvard commands (<harness> is pi, claude, codex, grok or cursor):
   history-digest --harness claude,pi,codex|all  Print compact session digests
   history-clean <plan-file> --confirm DELETE  Delete reviewed entries, skipping changed ones
   retro-events <task-id>           Print a task's workspace files and workflow events
+  journal-init [--adopt]           Create or clone the journal vault set in personal.json;
+                                    --adopt uses an existing Git repository as the vault
+  journal-ingest <task-id>         Copy a task's notes, team files, run log and retros into the vault
+  journal-commit <message>         Commit the vault, and push it when journal.push is true
   team show                        Print this repository's Herdr team
   team set --lead <harness> --dev <harness> --reviewer <harness> [--investigator <harness>|none]
            [--watch on|off] [--nudge on|off] [--approve reads-edits-gate|none]
@@ -91,6 +95,16 @@ try {
       case 'retro-events': {
         const { retroEvents } = await import('../core/workflow/retro.ts');
         print(await retroEvents(process.cwd(), positional[0]!));
+        break;
+      }
+      case 'journal-init':
+      case 'journal-ingest':
+      case 'journal-commit': {
+        const { commitVault, ingestTask, initVault } = await import('../core/workflow/journal.ts');
+        if (command === 'journal-init') {
+          print(initVault(undefined, process.cwd(), Boolean(flags.adopt)));
+        } else if (command === 'journal-ingest') print(ingestTask(process.cwd(), positional[0]!));
+        else print(commitVault(positional[0]!, process.cwd()));
         break;
       }
       case 'install':

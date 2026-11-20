@@ -19,7 +19,7 @@ A task with an Approved plan section was approved before this session: implement
 
 ## Implement
 
-Load [halvard-understand](../halvard-understand/SKILL.md) for unfamiliar code, [halvard-design](../halvard-design/SKILL.md) for consequential interface choices, and [halvard-implement](../halvard-implement/SKILL.md) for implementation slices. Use [halvard-debug](../halvard-debug/SKILL.md) for defects and [halvard-test](../halvard-test/SKILL.md) when writing tests. Use [halvard-write](../halvard-write/SKILL.md) for text another agent or a program reads. Read required and relevant project stack skills before editing. Name only skills actually loaded; do not read the whole catalog.
+Load [halvard-understand](../halvard-understand/SKILL.md) for unfamiliar code, [halvard-design](../halvard-design/SKILL.md) for consequential interface choices, and [halvard-implement](../halvard-implement/SKILL.md) for implementation slices. Use [halvard-debug](../halvard-debug/SKILL.md) for defects and [halvard-test](../halvard-test/SKILL.md) when writing tests. Use [halvard-write](../halvard-write/SKILL.md) for text another agent or a program reads. When Halvard reports a journal milestone, follow [halvard-journal](../halvard-journal/SKILL.md) for that task. Read required and relevant project stack skills before editing. Name only skills actually loaded; do not read the whole catalog.
 
 Update task decisions, progress and next step at meaningful checkpoints. Keep credentials and machine-specific settings out of task files.
 

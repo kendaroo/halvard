@@ -39,6 +39,9 @@ const commandSpecs: Record<string, { count: number; options?: string[]; required
   'history-digest': { count: 0, options: ['harness'], required: ['harness'] },
   'history-clean': { count: 1, options: ['confirm'], required: ['confirm'] },
   'retro-events': { count: 1 },
+  'journal-init': { count: 0, options: ['adopt'] },
+  'journal-ingest': { count: 1 },
+  'journal-commit': { count: 1 },
 };
 
 const booleans = new Set([
@@ -50,6 +53,7 @@ const booleans = new Set([
   'repair',
   'stopped-reviewer',
   'pane',
+  'adopt',
 ]);
 
 export function options(args: string[], allowed: string[] = []) {

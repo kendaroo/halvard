@@ -42,6 +42,7 @@ import { logEvent } from './workflow/log.ts';
 import { packageDigest } from './install/package.ts';
 import { claimsDone, completionStatus } from './workflow/status.ts';
 import { PLAN_CHANGED } from './workflow/complete.ts';
+import { journalMilestone, namedTaskFile } from './workflow/journal.ts';
 import { protectedPatterns } from './guard/protected.ts';
 import { pluginRoot, quote } from './shared/plugin.ts';
 
@@ -159,6 +160,8 @@ function isReview(
   );
 }
 
+const JOURNAL_VERBS = ['journal-init', 'journal-ingest', 'journal-commit'];
+
 const READ_VERBS = [
   'task-resume',
   'review-status',
@@ -171,6 +174,29 @@ const READ_VERBS = [
   'retro-events',
 ];
 
+// The one task file an edit touches; an edit of several leaves the choice to the branch.
+const onlyTask = (files: (string | undefined)[]) => {
+  const tasks = [...new Set(files.filter(Boolean))];
+  return tasks.length === 1 ? tasks[0] : undefined;
+};
+
+// The task file a review-wrapper call names, whatever session key it carries.
+function reviewWrapperTask(action: Action, root: string, config: ProjectConfig) {
+  if (action.kind !== 'shell' || config.review?.length !== 1) return undefined;
+  const parts = commands(action.command);
+  let p = parts?.[0];
+  if (p?.[1]?.startsWith('HALVARD_RUNNER=')) p = [p[0]!, ...p.slice(2)];
+  if (
+    parts?.length !== 1 ||
+    !p?.[0]?.startsWith('REVIEW_GATE_SESSION=') ||
+    !p[1] ||
+    resolve(root, p[1]) !== resolve(root, config.review[0]!)
+  ) {
+    return undefined;
+  }
+  return p[2];
+}
+
 function runnerKind(call: ParsedCommand | null) {
   if (READ_VERBS.includes(call?.verb as string)) return 'read';
   if (call?.verb === 'team' && call.positional[0] === 'show' && !Object.keys(call.flags).length) {
@@ -179,6 +205,8 @@ function runnerKind(call: ParsedCommand | null) {
   // A snapshot writes a file; the numbers alone only read the logs.
   if (call?.verb === 'metrics' && !call.flags.snapshot) return 'read';
   if (call?.verb === 'task-start') return 'branch';
+  // The journal commands write only the personal vault, outside every repository.
+  if (JOURNAL_VERBS.includes(call?.verb as string)) return 'outside';
   return null;
 }
 
@@ -429,6 +457,30 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
           if (context) notes.push(context);
         }
       }
+      // A gate, review or task-done run, or the edit that marks a task done, can reach a
+      // milestone. Review, task-done and edits name their task; a lead records a pane's
+      // review with the dev's gate key, so the call counts whatever its session. Read-only
+      // and factory runs cannot journal, so they leave the milestone for a later call.
+      const verb = call?.verb as string | undefined;
+      const wrapped = reviewWrapperTask(action, root, config);
+      if (
+        !readonlyMode(payload) &&
+        !factoryRun() &&
+        (['gate', 'review', 'task-done'].includes(verb ?? '') || wrapped || action.kind === 'files')
+      ) {
+        const named =
+          verb === 'review' || verb === 'task-done'
+            ? call!.positional[0]
+            : (wrapped ??
+              (action.kind === 'files'
+                ? onlyTask(action.files.map((file) => namedTaskFile(project, file.path)))
+                : undefined));
+        // The note is a reminder; reading task files or logs must not fail the tool call.
+        try {
+          const milestone = journalMilestone(project, harness, named);
+          if (milestone) notes.push(milestone);
+        } catch {}
+      }
     }
     return notes.length ? { context: notes.join('\n') } : {};
   }
@@ -504,6 +556,15 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
           if (ref.status !== 0) kind = 'write';
         }
       }
+    }
+    // The journal writes, commits and pushes the vault, so read-only and unattended runs
+    // may not start it.
+    if (JOURNAL_VERBS.includes(call?.verb as string) && (readonlyMode(payload) || factoryRun())) {
+      return {
+        decision: 'deny',
+        reason:
+          'The journal writes, commits and pushes your vault. Run it outside plan, review and factory runs.',
+      };
     }
     // A shell write outside the project passes like an outside file edit.
     if (kind === 'outside' && factoryRun()) {

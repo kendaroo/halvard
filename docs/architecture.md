@@ -70,6 +70,7 @@ flowchart TB
     pi["<b>Pi</b><br/>[Software System]<br/>Loads Halvard as an extension"]
     repo["<b>Target repository</b><br/>[Git working tree]"]
     reviewers["<b>Reviewer CLIs</b><br/>[CLI processes]<br/>claude, codex, grok, cursor-agent, ollama or pi"]
+    vault[("<b>Journal vault</b><br/>[Git repository of Markdown]<br/>Personal knowledge base set in personal.json, one wiki per space")]
 
     subgraph halvard["Halvard [Software System]"]
         skills[("<b>Skills</b><br/>[Container: Markdown files]<br/>Instructions the harness loads: spec, design, implement, test, review")]
@@ -102,17 +103,19 @@ flowchart TB
     cli -- "Runs reviews<br/>[process]" --> reviewers
     hook -- "Reads branch, tree<br/>[git]" --> repo
     cli -- "Branches, runs the gate<br/>[git, shell]" --> repo
+    cli -- "journal-ingest copies task notes, team files, run log and retros; journal-commit commits and pushes<br/>[files, git]" --> vault
+    hook -- "After a gate, review or done, tells the agent to journal the task<br/>[hook context]" --> harness
 
     classDef person fill:#08427b,stroke:#052e56,color:#ffffff
     classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
     classDef external fill:#999999,stroke:#6b6b6b,color:#ffffff
     class dev person
     class hook,piext,cli,skills,state,workspace,runlog,watch,header container
-    class harness,pi,repo,reviewers external
+    class harness,pi,repo,reviewers,vault external
     style halvard fill:none,stroke:#0b4884,stroke-dasharray:6 4
 ```
 
-_Key: see [Key](#key)._ The hook guard decides each call and records approvals and pending asks in workflow state. The agent runs the gate and the review itself with the CLI, and the guard checks their records when the agent marks the task done. Both append to the run log, which the Herdr App watchtower reads; the watchtower passes each branch's latest verdicts to the pane headers through Herdr's shared state, so only one mod reads the log.
+_Key: see [Key](#key)._ The hook guard decides each call and records approvals and pending asks in workflow state. The agent runs the gate and the review itself with the CLI, and the guard checks their records when the agent marks the task done. Both append to the run log, which the Herdr App watchtower reads; the watchtower passes each branch's latest verdicts to the pane headers through Herdr's shared state, so only one mod reads the log. With a journal set, the hook reminds the agent at each milestone to copy the task into your vault, which lives outside every repository.
 
 ### Factory run
 
@@ -410,6 +413,7 @@ _Key: dashed frames are deployment nodes; boxes inside them are the containers d
 | Ship and evidence       | `core/factory/ship.ts` for the Git and `gh` helpers, changed files, risk and the pull request body; `ship()` in `core/factory/deliver.ts` uses them to commit, push and open the pull request                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Outcomes and auto-merge | `core/factory/outcomes.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Run log                 | `core/events.ts` writes and reads it; `core/workflow/log.ts` adds the task from the branch. The hook in `core/runtime.ts` and the gate, review and task commands write it; `core/workflow/retro.ts` reads it, and so does the Herdr App watchtower, `herdr-app/mods/halvard-watch/`. The hook also logs each skill a tool call loads, found by `loadedSkills()` in `core/guard/tools.ts`                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Journal                 | `core/config/journal.ts` validates the `journal` setting; `core/workflow/journal.ts` creates the vault, ingests a task, commits it and decides the milestone reminder the hook in `core/runtime.ts` adds; `skills/halvard-journal/` holds the skill and the vault schema |
 | Retro                   | `core/factory/retro.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | Board and metrics       | `core/factory/board.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | Herdr App watchtower    | `herdr-app/mods/halvard-watch/`: `main.js` draws the panel, `log.js` reads the run log, `task.js` reads the branch's task file, `summon.js` opens the team's hall tab                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |

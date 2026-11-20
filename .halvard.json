@@ -6,6 +6,22 @@
     "npm run format:check && npm test && npm run verify-install && npm pack --dry-run"
   ],
   "workflow": {
+    "reviewExceptions": {
+      "docs/tasks/journal-vault.md": {
+        "maxRound": 4,
+        "reason": "Andranik approved one more round after round 2, and a final round after round 3 once the threat model was recorded in the task"
+      }
+    },
+    "reviewDeferrals": {
+      "docs/tasks/journal-vault.md": [
+        {
+          "finding": "round2#2",
+          "approvedBy": "Andranik",
+          "reason": "Race-safe descriptor-based vault access is out of scope for a personal vault on the user's own machine; the walk-down checks, private permissions and rename writes stay",
+          "override": true
+        }
+      ]
+    },
     "reviewExclude": ["herdr-app/preview.png"],
     "reviewContext": [
       "core/**",

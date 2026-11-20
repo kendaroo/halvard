@@ -3,7 +3,7 @@ name: halvard-retro
 description: Grill the user about a finished task, logs first, and log workflow improvements that recur across retrospectives. Use after a task is marked done, when the user accepts the offered retro or asks for one.
 ---
 
-Run the retro in the session that finished the task; in a team run, the lead runs it alone and briefs no worker. It is read-only apart from one append to this harness's retro log. It never edits skills, engine code or configuration, and it does not create tasks.
+Run the retro in the session that finished the task; in a team run, the lead runs it alone and briefs no worker. It is read-only apart from one append to this harness's retro log, followed by the journal ingest described at the end when `personal.json` sets a `journal`. It never edits skills, engine code or configuration, and it does not create tasks.
 
 ## Evidence first
 
@@ -26,5 +26,7 @@ When the findings run out, ask one open question: what slowed or annoyed the use
 Append one entry to `<harness>-retro-log.md` in the `retroLogDir` folder that `retro-events` prints, never anywhere else. Write only this harness's file. The entry has a heading with the date, repository name and task id, a line of event counts per harness, a line of review verdicts, and one line per finding: id, classification, target, one-sentence cause, times seen including this retro, and `actionable` when seen in two or more retros, otherwise `note`. Record the user's closing answer the same way.
 
 Never copy transcript text, commands, file contents, credentials or customer data into the log. Guard reasons from `retro-events` and short summaries of the user's answers are the only quoted material.
+
+When Halvard's `personal.json` sets a `journal`, run the [halvard-journal](../halvard-journal/SKILL.md) ingest for this task after appending, so the vault keeps the retro with the task. That step writes the vault and commits it as the journal skill says; it is separate from the retro's own append.
 
 Finish by showing the entry and listing the actionable findings as candidate Halvard tasks. For an actionable finding about a mistake agents repeat in this project, name [halvard-correct](../halvard-correct/SKILL.md) as the way to make it impossible. Starting one is the user's call.

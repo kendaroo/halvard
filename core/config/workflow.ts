@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { authors, providers, reviewerChoices } from './reviewers.ts';
 import { personalRoot } from './paths.ts';
+import { journalSettings } from './journal.ts';
 
 export function flowConfig(input: unknown = {}): FlowConfig {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -190,14 +191,19 @@ export function flowConfig(input: unknown = {}): FlowConfig {
   return value;
 }
 
-// personal.json holds workflow settings plus read commands trusted in every repo.
-// Projects validate the read commands together with their own.
+// personal.json holds workflow settings, read commands trusted in every repo, and the
+// journal vault. Projects validate the read commands together with their own.
 export function personalSettings(input: unknown) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new Error('personal configuration must be an object');
   }
-  const { readCommands = [], ...workflow } = input as Partial<FlowConfig> & {
+  const {
+    readCommands = [],
+    journal,
+    ...workflow
+  } = input as Partial<FlowConfig> & {
     readCommands?: ReadCommand[];
+    journal?: unknown;
   };
   // The guard asks before project configuration edits but not before personal ones.
   const { reviewDeferrals } = workflow;
@@ -209,12 +215,16 @@ export function personalSettings(input: unknown) {
     throw new Error('reviewDeferrals belong in project configuration');
   }
   flowConfig(workflow);
-  return { workflow, readCommands };
+  return {
+    workflow,
+    readCommands,
+    journal: journal === undefined ? null : journalSettings(journal),
+  };
 }
 
 export function personalConfig() {
   const file = resolve(personalRoot(), 'personal.json');
-  if (!existsSync(file)) return { workflow: {}, readCommands: [] };
+  if (!existsSync(file)) return { workflow: {}, readCommands: [], journal: null };
   if (statSync(file).size > 64 * 1024) throw new Error('personal configuration is oversized');
   return personalSettings(JSON.parse(readFileSync(file, 'utf8')));
 }
