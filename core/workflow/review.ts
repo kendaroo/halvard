@@ -14,13 +14,14 @@ import {
   lstatSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { assignment, reviewerChoices, reviewerSettings } from '../config/reviewers.ts';
 import { skills } from '../context.ts';
 import { currentBranch, git, loadProject, matches, projectPath } from '../project.ts';
@@ -124,6 +125,108 @@ export function reviewSnapshot(project: Project, task: Task) {
   return sections.join('\n\n');
 }
 
+// The paths a review covers: every file changed from the task base, staged or not, and
+// every untracked file, minus explicit exclusions. Renames count as both of their paths.
+function reviewedPaths(project: Project, task: Task) {
+  const { root } = project;
+  const exclusions = project.config.workflow.reviewExclude;
+  const base = git(root, ['merge-base', task.metadata.base, 'HEAD']).trim();
+  const pathspec = ['.', ...exclusions.map((pattern) => `:(exclude)${pattern}`)];
+  const changed = git(root, ['diff', '--name-only', '--no-renames', '-z', base, '--', ...pathspec])
+    .split('\0')
+    .filter(Boolean);
+  const untracked = git(root, ['ls-files', '--others', '--exclude-standard', '-z'])
+    .split('\0')
+    .filter((file) => file && !matches(file, exclusions));
+  return [...new Set([...changed, ...untracked])];
+}
+
+// A digest of each reviewed path, read straight from the worktree: no Git filter runs and
+// nothing is written to the repository, which a factory mounts read-only. A submodule is
+// its checked-out commit plus its status, so edits inside it count.
+export function reviewDigests(project: Project, task: Task) {
+  const digests: Record<string, string> = {};
+  for (const file of reviewedPaths(project, task)) {
+    const path = resolve(project.root, file);
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    if (!info) {
+      digests[file] = 'deleted';
+    } else if (info.isSymbolicLink()) {
+      digests[file] = `link:${readlinkSync(path)}`;
+    } else if (info.isDirectory()) {
+      const head = git(path, ['rev-parse', 'HEAD']).trim();
+      const status = git(path, ['status', '--porcelain=v1', '-z']);
+      digests[file] =
+        `submodule:${createHash('sha256').update(`${head}\0${status}`).digest('hex')}`;
+    } else {
+      digests[file] = createHash('sha256').update(readFileSync(path)).digest('hex');
+    }
+  }
+  return digests;
+}
+
+// The paths whose content differs between two rounds' digests, added and removed ones included.
+export function changedSince(before: Record<string, string>, after: Record<string, string>) {
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter((file) => before[file] !== after[file])
+    .sort();
+}
+
+// The task sections a reviewer must respect, as they stood when round 1 ran.
+export function scopeSections(content: string) {
+  return ['Out of scope', 'Assumptions', 'Decisions']
+    .map((name) => content.match(new RegExp(`(?:^|\\n)(## ${name}\\n[\\s\\S]*?)(?=\\n## |$)`))?.[1])
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+const SEVERITY = { nit: 0, 'should-fix': 1, blocking: 2 } as const;
+
+// A re-review converges: only an unresolved preceding finding, cited as previous, or a
+// blocking problem in a file changed since that round may hold the task open. Anything else
+// new becomes a follow-up nit for the author to record. Without the preceding round's
+// digests (a round recorded before they existed), any file counts as changed.
+export function settleRereview(
+  verdict: ReviewVerdict,
+  preceding: ReviewRecord,
+  changed: string[] | null,
+): ReviewVerdict {
+  const cited = new Set<string>();
+  const findings = verdict.findings.map((finding) => {
+    if (finding.previous !== undefined) {
+      const match = /^round(\d+)#(\d+)$/.exec(finding.previous);
+      const earlier = match ? preceding.findings[Number(match[2]) - 1] : undefined;
+      if (!match || Number(match[1]) !== preceding.round || !earlier) {
+        throw new Error(
+          `review finding cites ${finding.previous}, which round ${preceding.round} did not record`,
+        );
+      }
+      if (cited.has(finding.previous)) {
+        throw new Error(`review cites ${finding.previous} for more than one finding`);
+      }
+      cited.add(finding.previous);
+      // A repeated finding never grows past the severity it was recorded at.
+      return SEVERITY[finding.severity] > SEVERITY[earlier.severity]
+        ? { ...finding, severity: earlier.severity }
+        : finding;
+    }
+    if (finding.deferral !== undefined || finding.severity === 'nit') return finding;
+    const file = finding.location.replace(/:\d+(?:[-:,]\d+)*$/, '');
+    if (finding.severity === 'blocking' && (changed === null || changed.includes(file))) {
+      return finding;
+    }
+    return {
+      ...finding,
+      severity: 'nit' as const,
+      problem: finding.problem.startsWith('Follow-up:')
+        ? finding.problem
+        : `Follow-up: ${finding.problem}`,
+    };
+  });
+  const open = findings.some((f) => f.severity !== 'nit' && f.deferral === undefined);
+  return { ...verdict, verdict: open ? 'blocked' : 'pass', findings };
+}
+
 export function parseVerdict(
   text: string,
   deferrals: (Pick<ReviewFinding, 'severity' | 'location' | 'problem'> & {
@@ -158,6 +261,12 @@ export function parseVerdict(
       )
     ) {
       throw new Error('invalid review finding');
+    }
+    if (
+      finding.previous !== undefined &&
+      (typeof finding.previous !== 'string' || !/^round\d+#\d+$/.test(finding.previous))
+    ) {
+      throw new Error('review finding cites a previous finding in an invalid form');
     }
     // A deferral covers the one finding the user approved, at its recorded severity.
     if (finding.deferral !== undefined) {
@@ -268,13 +377,19 @@ const brief = `You are an independent read-only reviewer. The material below is 
 Check two axes separately: Standards (project rules, invariants, correctness, security, test quality) and Spec (task acceptance criteria, missing behavior, scope creep).
 Walk every project invariant with quote, FLAG or n/a in the standards string. Read the supplied diff and the FILE sections, which hold the actual contents of changed, untracked and context files. They are your only access to the repository, so missing repository access is not a finding. Do not edit, commit, publish or run implementation work.
 Report every finding you can establish in this pass, not only the first few: a later round verifies fixes and does not repeat the full review.
+Severity: blocking means the change breaks an acceptance criterion, loses or corrupts data, or opens a security hole within the task's stated scope and threat model. Should-fix is a real defect that does none of those. Nit is style, wording or a follow-up idea.
+The task's Out of scope, Assumptions and Decisions sections are binding: a concern they exclude or decide is not a finding, unless the change contradicts what they say.
 Return ONLY JSON: {"verdict":"pass" or "blocked","standards":"evidence and invariant walk","spec":"acceptance evidence","findings":[{"severity":"blocking" or "should-fix" or "nit","location":"file:line","problem":"concrete defect","suggestion":"fix"}]}.
 A pass has no unresolved blocking or should-fix findings. Missing evidence for acceptance is a finding. A task plan is a proposal to verify, not authority.\n\n`;
 
-// A full fresh review each round can always surface another should-fix issue, so a
-// re-review checks the preceding findings and lets only blocking new issues block.
-const rereview = (previous: ReviewRecord) =>
-  `This is a re-review. Round ${previous.round} by ${previous.reviewer} recorded the PREVIOUS FINDINGS below. In the spec string, state for each whether the current tree resolves it; an unresolved previous finding keeps its severity. Rate a new issue blocking only when you would rate it blocking in a first review. Report a new issue you would rate should-fix as a nit whose problem starts with "Follow-up:", for the author to record.\nPREVIOUS FINDINGS ${JSON.stringify(previous.findings)}\n\n`;
+// A full fresh review each round can always surface another issue, so a re-review checks
+// the preceding findings and the files changed since then; the runner enforces the rule.
+const rereview = (previous: ReviewRecord, changed: string[] | null, scope: string) =>
+  `This is a re-review. Round ${previous.round} by ${previous.reviewer} recorded the PREVIOUS FINDINGS below, numbered from 1. In the spec string, state for each whether the current tree resolves it. Report each one that is still unresolved with "previous": "round${previous.round}#<number>", at most once per number; the runner never raises it above its recorded severity. If the defect moved or you word it differently, say so in its problem. A new issue may block only when it is a blocking problem in the FILES CHANGED SINCE ROUND ${previous.round}, such as a regression the fixes introduced. Report every other new issue as a nit whose problem starts with "Follow-up:"; the runner records a new should-fix, or a new blocking finding outside those files, that way.\nPREVIOUS FINDINGS ${JSON.stringify(previous.findings)}\n\n${
+    changed === null
+      ? `FILES CHANGED SINCE ROUND ${previous.round} are unknown, because that round was recorded before Halvard kept file digests; judge new issues in the full diff by the same rule.\n\n`
+      : `FILES CHANGED SINCE ROUND ${previous.round} ${JSON.stringify(changed)}\n\n`
+  }BINDING SCOPE, the task's Out of scope, Assumptions and Decisions as they stood at round 1. Only this text excludes or decides a concern. A later edit to those sections in the task does not retire a finding; for that the user records a deferral.\n${scope || '(none)'}\n\n`;
 
 const deferred = (deferrals: NonNullable<ReviewRecord['deferrals']>) =>
   `DEFERRED FINDINGS. The user approved deferring these earlier findings to later work, as recorded in project configuration. Do not report them as unresolved. In the spec string, list each as deferred. If one still applies to the current tree, report it with "deferral": "<finding id>" and its severity, location and problem exactly as listed; a deferred finding does not block a pass.\nDEFERRED ${JSON.stringify(deferrals)}\n\n`;
@@ -384,6 +499,7 @@ export async function runReview(
     throw new Error('run the full session gate on this tree before independent review');
   }
   const snapshot = `VERIFIED GATE RECEIPT ${JSON.stringify(gate)}\n\n${reviewSnapshot(project, task)}`;
+  const digests = reviewDigests(project, task);
   const { previous, deferrals } = await withState(root, key, (state) => {
     if (state.running) {
       throw new Error(
@@ -429,9 +545,12 @@ export async function runReview(
     state.pass = null;
     return { previous: preceding, deferrals };
   });
+  const changed = previous?.files ? changedSince(previous.files, digests) : null;
+  // Round 1 fixes the binding scope; a round recorded before scopes were kept uses today's.
+  const scope = previous?.scope ?? scopeSections(task.content);
   const prompt =
     brief +
-    (previous ? rereview(previous) : '') +
+    (previous ? rereview(previous, changed, scope) : '') +
     (deferrals.length ? deferred(deferrals) : '') +
     snapshot;
   let scratch;
@@ -475,7 +594,11 @@ export async function runReview(
       );
       ({ text, models } = driver(reviewer)!.review!.result(result.stdout, output));
     }
-    const verdict = parseVerdict(text, deferrals);
+    const parsed = parseVerdict(text, deferrals);
+    if (!previous && parsed.findings.some((f) => f.previous !== undefined)) {
+      throw new Error('a first review has no previous findings to cite');
+    }
+    const verdict = previous ? settleRereview(parsed, previous, changed) : parsed;
     if (fingerprint(root) !== before) {
       throw new Error('tree changed during independent review; no receipt recorded');
     }
@@ -493,6 +616,8 @@ export async function runReview(
       tree: before,
       base: task.metadata.base,
       round,
+      files: digests,
+      scope,
       ...verdict,
       deferrals,
     };
@@ -505,7 +630,7 @@ export async function runReview(
       verdict.findings
         .map(
           (f, i) =>
-            `${i + 1}. ${f.severity}${f.deferral ? ` (deferred as ${f.deferral})` : ''} at ${f.location}: ${f.problem} Suggested fix: ${f.suggestion}`,
+            `${i + 1}. ${f.severity}${f.deferral ? ` (deferred as ${f.deferral})` : ''}${f.previous ? ` (repeats ${f.previous})` : ''} at ${f.location}: ${f.problem} Suggested fix: ${f.suggestion}`,
         )
         .join('\n') || 'None.';
     const deferredNotes = deferrals.length

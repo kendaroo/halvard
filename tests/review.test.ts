@@ -15,6 +15,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -36,6 +38,7 @@ import { handle } from '../core/runtime.ts';
 import { runGate } from '../core/workflow/gate.ts';
 import { eventFile, readEvents, repoLogDirectory } from '../core/events.ts';
 import { fixture, runReview, fakeReviewers, start } from './review-fixture.ts';
+import { pluginRoot } from '../core/shared/plugin.ts';
 
 for (const [author, choices] of Object.entries(reviewerChoices)) {
   for (const reviewer of choices) {
@@ -317,7 +320,8 @@ test('completion uses a passing current-tree review from either round and reject
         first.verdict,
         scenario === 'blocked' || scenario === 'fixed' ? 'blocked' : 'pass',
       );
-      if (scenario === 'changed' || scenario === 'fixed') {
+      // A later round blocks only on what changed since the round before it.
+      if (scenario === 'changed' || scenario === 'fixed' || scenario === 'later blocked') {
         writeFileSync(join(root, 'source.txt'), 'changed after first review');
       }
       if (scenario === 'fixed' || scenario === 'later blocked') {
@@ -548,6 +552,217 @@ const finding = (severity: string, problem: string) => ({
   location: 'source.txt:1',
   problem,
   suggestion: 'Fix it.',
+});
+
+test('each review records digests of raw file content and writes nothing to Git', async (t) => {
+  const root = fixture(t);
+  const task = start(root);
+  fakeReviewers(t, 'pass');
+  // A clean filter changes what Git stores; the digest is of the file as it is on disk.
+  git(root, ['config', 'filter.upper.clean', 'tr a-z A-Z']);
+  writeFileSync(join(root, '.gitattributes'), 'added.txt filter=upper\n');
+  writeFileSync(join(root, 'source.txt'), 'implementation change');
+  writeFileSync(join(root, 'added.txt'), 'untracked\n');
+  const status = git(root, ['status', '--porcelain']);
+  const objects = join(root, '.git/objects');
+  const count = () => fs.readdirSync(objects).length;
+  const before = count();
+  const record = await runReview(root, task.task, {
+    author: 'codex',
+    reviewer: 'claude',
+    round: 1,
+  });
+  assert.equal(count(), before);
+  assert.equal(git(root, ['status', '--porcelain']), status);
+  assert.deepEqual(Object.keys(record.files!).sort(), [
+    '.gitattributes',
+    'added.txt',
+    'docs/tasks/example.md',
+    'source.txt',
+  ]);
+  assert.equal(
+    record.files!['added.txt'],
+    createHash('sha256').update('untracked\n').digest('hex'),
+  );
+  assert.match(record.scope!, /^## Out of scope\n\nNone recorded\./);
+});
+
+test('a re-review sees the files changed since the preceding round and new issues outside them do not block', async (t) => {
+  const root = fixture(t);
+  writeFileSync(join(root, 'untouched.txt'), 'old\n');
+  git(root, ['add', 'untouched.txt']);
+  git(root, ['-c', 'user.name=F', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'more']);
+  const task = start(root);
+  const reviewer = scriptedReviewer(t);
+  const args = { author: 'codex', reviewer: 'ollama' };
+  writeFileSync(join(root, 'source.txt'), 'first attempt');
+  writeFileSync(join(root, 'untouched.txt'), 'changed in round 1\n');
+  reviewer.returns('blocked', [finding('blocking', 'Wrong behavior.')]);
+  await runReview(root, task.task, { ...args, round: 1 });
+
+  writeFileSync(join(root, 'source.txt'), 'fixed attempt');
+  // A new blocking issue in a file the fix did not touch becomes a follow-up nit, and so
+  // does a new should-fix anywhere.
+  reviewer.returns('blocked', [
+    { ...finding('blocking', 'Old code is fragile.'), location: 'untouched.txt:1' },
+    finding('should-fix', 'Name the constant.'),
+  ]);
+  const second = await runReview(root, task.task, { ...args, round: 2 });
+  assert.match(reviewer.prompt(), /FILES CHANGED SINCE ROUND 1 \["source\.txt"\]/);
+  assert.equal(second.verdict, 'pass');
+  assert.deepEqual(
+    second.findings.map((f) => [f.severity, f.problem]),
+    [
+      ['nit', 'Follow-up: Old code is fragile.'],
+      ['nit', 'Follow-up: Name the constant.'],
+    ],
+  );
+});
+
+test('a re-review keeps cited findings at their recorded severity and blocking regressions in changed files', async (t) => {
+  const root = fixture(t);
+  const task = start(root);
+  const reviewer = scriptedReviewer(t);
+  const args = { author: 'codex', reviewer: 'ollama' };
+  writeFileSync(join(root, 'source.txt'), 'first attempt');
+  writeFileSync(join(root, 'other.txt'), 'first\n');
+  reviewer.returns('blocked', [
+    { ...finding('blocking', 'Leaks a handle.'), location: 'other.txt:1' },
+    finding('should-fix', 'Unclear name.'),
+  ]);
+  await runReview(root, task.task, { ...args, round: 1 });
+  // A file named with a colon and digits is still that file.
+  writeFileSync(join(root, 'check:2.ts'), 'new file\n');
+  writeFileSync(join(root, 'source.txt'), 'second attempt');
+  for (const [previous, error] of [
+    ['round1#3', /cites round1#3, which round 1 did not record/],
+    ['round2#1', /cites round2#1, which round 1 did not record/],
+    [7, /invalid form/],
+  ] as const) {
+    reviewer.returns('blocked', [
+      { ...finding('blocking', 'Leaks a handle.'), previous } as unknown as Record<string, string>,
+    ]);
+    await assert.rejects(runReview(root, task.task, { ...args, round: 2 }), error);
+  }
+  reviewer.returns('blocked', [
+    { ...finding('blocking', 'Leaks a handle.'), location: 'other.txt:1', previous: 'round1#1' },
+    { ...finding('blocking', 'Leaks a handle.'), location: 'other.txt:2', previous: 'round1#1' },
+  ]);
+  await assert.rejects(
+    runReview(root, task.task, { ...args, round: 2 }),
+    /cites round1#1 for more than one finding/,
+  );
+  reviewer.returns('blocked', [
+    { ...finding('blocking', 'Leaks a handle.'), location: 'other.txt:1', previous: 'round1#1' },
+    // A cited should-fix cannot come back as blocking.
+    { ...finding('blocking', 'Unclear name.'), previous: 'round1#2' },
+    { ...finding('blocking', 'The new file breaks parsing.'), location: 'check:2.ts:17' },
+  ]);
+  const second = await runReview(root, task.task, { ...args, round: 2 });
+  assert.equal(second.verdict, 'blocked');
+  assert.deepEqual(
+    second.findings.map((f) => f.severity),
+    ['blocking', 'should-fix', 'blocking'],
+  );
+  assert.match(reviewer.prompt(), /"previous": "round1#<number>"/);
+  assert.match(
+    readFileSync(join(taskWorkspace(root, 'example'), 'ollama-review-round2.md'), 'utf8'),
+    /1\. blocking \(repeats round1#1\) at other\.txt:1/,
+  );
+});
+
+test('review-status lists the files changed since the last round for a pane brief', async (t) => {
+  const root = fixture(t);
+  const task = start(root);
+  const reviewer = scriptedReviewer(t);
+  writeFileSync(join(root, 'source.txt'), 'first attempt');
+  reviewer.returns('blocked', [finding('should-fix', 'Something.')]);
+  await runReview(root, task.task, { author: 'codex', reviewer: 'ollama', round: 1 });
+  writeFileSync(join(root, 'source.txt'), 'second attempt');
+  const status = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [join(pluginRoot, 'bin/halvard.ts'), 'review-status', task.task],
+      {
+        cwd: root,
+        encoding: 'utf8',
+      },
+    ),
+  ) as { changedSinceLastRound: string[] | null };
+  assert.deepEqual(status.changedSinceLastRound, ['source.txt']);
+});
+
+test('a renamed file counts as changed under both its names', async (t) => {
+  const root = fixture(t);
+  writeFileSync(join(root, 'old-name.txt'), 'content\n');
+  git(root, ['add', 'old-name.txt']);
+  git(root, ['-c', 'user.name=F', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'more']);
+  const task = start(root);
+  const reviewer = scriptedReviewer(t);
+  const args = { author: 'codex', reviewer: 'ollama' };
+  writeFileSync(join(root, 'source.txt'), 'first attempt');
+  reviewer.returns('blocked', [finding('should-fix', 'Something.')]);
+  await runReview(root, task.task, { ...args, round: 1 });
+  git(root, ['mv', 'old-name.txt', 'new-name.txt']);
+  reviewer.returns('blocked', [
+    { ...finding('blocking', 'Removal breaks callers.'), location: 'old-name.txt:1' },
+  ]);
+  const second = await runReview(root, task.task, { ...args, round: 2 });
+  assert.equal(second.findings[0]!.severity, 'blocking');
+  assert.match(reviewer.prompt(), /"new-name\.txt","old-name\.txt"/);
+});
+
+test('the binding scope is the task text at round 1, and a first review cannot cite', async (t) => {
+  const root = fixture(t);
+  const task = start(root);
+  const reviewer = scriptedReviewer(t);
+  const args = { author: 'codex', reviewer: 'ollama' };
+  writeFileSync(join(root, 'source.txt'), 'first attempt');
+  reviewer.returns('blocked', [{ ...finding('blocking', 'Bad.'), previous: 'round1#1' }]);
+  await assert.rejects(
+    runReview(root, task.task, { ...args, round: 1 }),
+    /first review has no previous findings/,
+  );
+  reviewer.returns('blocked', [finding('blocking', 'Unsafe for attackers.')]);
+  await runReview(root, task.task, { ...args, round: 1 });
+  const file = join(root, task.task);
+  writeFileSync(
+    file,
+    readFileSync(file, 'utf8').replace(
+      '## Out of scope\n\nNone recorded.',
+      '## Out of scope\n\nAttackers.',
+    ),
+  );
+  reviewer.returns('pass', []);
+  await runReview(root, task.task, { ...args, round: 2 });
+  const prompt = reviewer.prompt();
+  assert.match(prompt, /BINDING SCOPE[^\n]*\n## Out of scope\n\nNone recorded\./);
+  assert.match(prompt, /A later edit to those sections in the task does not retire a finding/);
+});
+
+test('a preceding round recorded before digests falls back to the whole diff', async (t) => {
+  const root = fixture(t);
+  const task = start(root);
+  const reviewer = scriptedReviewer(t);
+  const args = { author: 'codex', reviewer: 'ollama' };
+  writeFileSync(join(root, 'source.txt'), 'first attempt');
+  reviewer.returns('blocked', [finding('should-fix', 'Something.')]);
+  await runReview(root, task.task, { ...args, round: 1 });
+  // Strip what a round recorded by an earlier Halvard would lack.
+  const key = reviewKey(readTask(loadProject(root), task.task));
+  await withState(root, key, (state) => {
+    delete state.first!.files;
+    delete state.first!.scope;
+  });
+  writeFileSync(join(root, 'source.txt'), 'second attempt');
+  reviewer.returns('blocked', [
+    { ...finding('blocking', 'Old code is fragile.'), location: 'unchanged.txt:1' },
+  ]);
+  const second = await runReview(root, task.task, { ...args, round: 2 });
+  assert.match(reviewer.prompt(), /FILES CHANGED SINCE ROUND 1 are unknown/);
+  assert.match(reviewer.prompt(), /DIFF from /);
+  assert.equal(second.verdict, 'blocked');
+  assert.equal(second.findings[0]!.severity, 'blocking');
 });
 
 test('a user-approved deferral of a should-fix finding lets the re-review pass', async (t) => {
