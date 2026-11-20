@@ -257,6 +257,8 @@ export interface ReviewFinding {
   problem: string;
   suggestion: string;
   deferral?: string;
+  // In a re-review, the preceding finding this one repeats, as round<N>#<position>.
+  previous?: string;
 }
 
 export interface ReviewVerdict {
@@ -276,6 +278,10 @@ export interface ReviewRecord extends ReviewVerdict {
   tree: string;
   base: string;
   round: number;
+  // Digest of each reviewed path, for the next round's files-changed-since list.
+  files?: Record<string, string>;
+  // The task's Out of scope, Assumptions and Decisions as they stood at round 1.
+  scope?: string;
   deferrals?: (ReviewDeferral & Pick<ReviewFinding, 'severity' | 'location' | 'problem'>)[];
   report?: string;
 }

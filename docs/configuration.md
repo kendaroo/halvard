@@ -113,7 +113,7 @@ A task gets two recorded review rounds. To allow more for one task, add an entry
 
 ### Review deferrals
 
-When you decide that a review finding belongs to later work, record the decision so the next round does not hold the task open for it. Each recorded round numbers its findings in `<reviewer>-review-round<N>.md`, and a deferral names one as `round<N>#<position>`:
+When you decide that a review finding belongs to later work, record the decision so the next round does not hold the task open for it. A deferral is also how a scope change made after round 1 retires a finding, because re-reviews hold the task to its Out of scope, Assumptions and Decisions as they stood at round 1; [usage](usage.md) describes the re-review rules. Each recorded round numbers its findings in `<reviewer>-review-round<N>.md`, and a deferral names one as `round<N>#<position>`:
 
 ```json
 {"workflow": {"reviewDeferrals": {"docs/tasks/login.md": [{"finding": "round1#2", "approvedBy": "Andranik", "reason": "Moved to the session-expiry task"}]}}}

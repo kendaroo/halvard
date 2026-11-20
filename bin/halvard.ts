@@ -264,20 +264,29 @@ try {
       case 'review-status': {
         const { loadProject } = await import('../core/project.ts');
         const { readTask } = await import('../core/workflow/tasks.ts');
-        const { reviewKey } = await import('../core/workflow/review.ts');
+        const { changedSince, reviewDigests, reviewKey } =
+          await import('../core/workflow/review.ts');
         const { withState } = await import('../core/state.ts');
         const project = loadProject(process.cwd());
         const task = readTask(project, positional[0]!);
-        print(
-          await withState(project.root, reviewKey(task), (state) => ({
-            first: state.first ?? null,
-            second: state.second ?? null,
-            history: state.history ?? [],
-            extraReviews: state.extraReviews ?? [],
-            additionalReviewAuthorization: state.additionalReviewAuthorization ?? null,
-            running: state.running ?? null,
-          })),
-        );
+        const status = await withState(project.root, reviewKey(task), (state) => ({
+          first: state.first ?? null,
+          second: state.second ?? null,
+          history: state.history ?? [],
+          extraReviews: state.extraReviews ?? [],
+          additionalReviewAuthorization: state.additionalReviewAuthorization ?? null,
+          running: state.running ?? null,
+        }));
+        // What a pane re-reviewer needs in its brief: the files changed since the last round.
+        const latest = [status.first, status.second, ...status.extraReviews]
+          .filter((record) => record !== null)
+          .sort((a, b) => b.round - a.round)[0];
+        print({
+          ...status,
+          changedSinceLastRound: latest?.files
+            ? changedSince(latest.files, reviewDigests(project, task))
+            : null,
+        });
         break;
       }
     }
