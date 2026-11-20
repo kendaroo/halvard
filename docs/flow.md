@@ -5,13 +5,13 @@ How to use Halvard, from install to merge, by hand or through the [factory](#fac
 ```mermaid
 flowchart TD
     install["Install the plugin, restart sessions, approve hook trust"] --> configured{"Repo has .halvard.json?"}
-    configured -- no --> setup["Run halvard-bootstrap for stack rules and skills, then halvard-setup: set gate and reviewers, commit .halvard.json"]
+    configured -- no --> setup["Run halvard-bootstrap for stack rules and skills, then halvard-setup: set the gate, commit .halvard.json"]
     setup --> ask
     configured -- yes --> ask["Describe the task, or call /halvard with it"]
 
     ask --> mode{"Team run?"}
     mode -- "no, solo" --> start["Agent runs task-start: clean tree, feature/ or fix/ branch, docs/tasks/id.md"]
-    mode -- "yes, in Herdr" --> team["Ask for halvard-team in the Claude pane: lead, implementer, reviewer"]
+    mode -- "yes, in Herdr" --> team["Summon the hall, ask the lead pane for halvard-team: lead, dev, reviewer"]
     team --> start
 
     start --> size{"Substantial or unclear?"}
@@ -23,7 +23,7 @@ flowchart TD
 
     build --> gate{"Gate passes?"}
     gate -- no --> build
-    gate -- yes --> review{"Independent review passes?"}
+    gate -- yes --> review{"Review by the other harness passes?"}
     review -- "blocked, round 1" --> fix["Agent fixes once, reruns gate, asks for re-review"]
     fix --> review
     review -- "blocked again" --> more{"You allow another round with a reviewExceptions entry?"}
@@ -55,7 +55,7 @@ flowchart TD
     record -- no --> newrec["halvard-bootstrap asks the new-stack questions and writes the record; you commit it in the stacks checkout"]
     newrec --> bootstrap
     record -- yes --> bootstrap["halvard-bootstrap: answer the open choices; writes the AGENTS.md stack section, CLAUDE.md, skills and stack entry"]
-    bootstrap --> setup["halvard-setup: review the proposed gate and reviewers, then apply them"]
+    bootstrap --> setup["halvard-setup: review the proposed gate, then apply it"]
     setup --> commit["You review and commit the configuration, then fast-forward main"]
     commit --> scaffold["First task: /halvard scaffold the service until the gate passes"]
     scaffold --> features["Each feature after that follows the flow above"]
@@ -65,40 +65,20 @@ The empty first commit matters: in a repository without commits, `setup` propose
 
 ## Factory
 
-Factory mode runs the same flow without you at the keyboard: a runner on your machine or a server drives a headless harness, runs the gate and the review itself, and ships a pull request. You stay at three points: approving plans, merging, and deciding parked jobs. See [Factory](factory.md) for setup and every command.
+The factory runs the same flow for each brief in the backlog folder, without you at the keyboard. You stay at two points: approving plans and merging. See [Factory](factory.md).
 
 ```mermaid
 flowchart TD
-    intake["Someone with write access labels an issue factory, or you run factory run or factory plan"] --> small{"Labeled factory:small?"}
-    small -- no --> planrun["Read-only plan run; the plan goes on the issue"]
-    planrun --> approve{"You label factory:approved?"}
-    approve -- no --> waiting["Job waits; factory:stop parks it"]
-    approve -- yes --> checkout
-    small -- yes --> checkout["Fresh worktree, or a clone and containers, on a task branch; setup runs"]
-
-    checkout --> tests["Optional: a second harness writes frozen acceptance tests"]
-    tests --> build["Headless build; every guard ask is a denial"]
-    build --> checks{"Git config, guarded paths, frozen tests and scope unchanged?"}
-    checks -- no --> parked
-    checks -- yes --> gate{"Runner's gate passes?"}
+    brief["Write backlog/id.md"] --> plan["factory plan: read-only plan run"]
+    plan --> read{"You read plan.md. Approve?"}
+    read -- no --> brief
+    read -- "yes: factory approve id" --> build["factory build: fresh worktree, headless agent, 2 or 3 jobs at once"]
+    build --> gate{"Runner's gate passes?"}
     gate -- "no, fix pass left" --> build
-    gate -- "no, none left" --> parked
-    gate -- yes --> holdout{"Holdout checks pass?"}
-    holdout -- no --> parked
-    holdout -- yes --> review{"Cross-harness review passes?"}
+    gate -- yes --> review{"Review by the other harness passes?"}
     review -- "blocked, fix pass left" --> build
+    review -- yes --> ship["task-done, commit, push, draft pull request"]
+    ship --> merge["You review and merge"]
+    gate -- "no, none left" --> parked["Parked with the reason; build again after fixing the brief"]
     review -- "blocked in round 2" --> parked
-    review -- yes --> ship["task-done, commit of the reviewed tree, push, draft pull request with evidence"]
-
-    ship --> automerge{"Auto-merge on, and the pull request meets every rule?"}
-    automerge -- yes --> merged["Runner merges at the factory commit"]
-    automerge -- no --> human["You review and merge"]
-
-    parked["Job parks with a reason on the issue"] --> decide{"You decide"}
-    decide -- "factory:retry or rework --note" --> checkout
-    decide -- "drop it" --> closed["Remove the job"]
-
-    merged -.-> outcomes["Outcomes feed the human-edit rate per class"]
-    human -.-> outcomes
-    outcomes -.-> retro["Periodic retro job: recurring findings become a guidance change, merged by you"]
 ```

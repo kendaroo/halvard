@@ -22,43 +22,39 @@ function imports(file: string) {
   );
 }
 
-const sources = ['core', 'adapters', 'bin', 'scripts'].flatMap(files);
+const sources = ['src', 'bin', 'scripts'].flatMap(files);
 
 // Each rule names the files it applies to and the imports they may not make.
 const rules: { name: string; from: (file: string) => boolean; to: (target: string) => boolean }[] =
   [
     {
-      // The hook dispatcher is an entry point; core modules take what they need from below it.
-      name: 'only entry points import core/runtime.ts',
-      from: (file) => file.startsWith('core/'),
-      to: (target) => target === 'core/runtime.ts',
+      // The hook dispatcher is an entry point; modules take what they need from below it.
+      name: 'only entry points import src/hook/handle.ts',
+      from: (file) => file.startsWith('src/'),
+      to: (target) => target === 'src/hook/handle.ts',
     },
     {
-      name: 'core/shared imports only core/shared and core/types.ts',
-      from: (file) => file.startsWith('core/shared/'),
-      to: (target) => !target.startsWith('core/shared/') && target !== 'core/types.ts',
+      // Each harness driver knows only its own tool; the engine decides what to do with it.
+      name: 'src/harness imports only src/harness and src/types.ts',
+      from: (file) => file.startsWith('src/harness/'),
+      to: (target) => !target.startsWith('src/harness/') && target !== 'src/types.ts',
     },
     {
-      // Settings validation sits just above the tool drivers, which tell it who may review.
-      name: 'core/config imports only core/config, the tool drivers and core/types.ts',
-      from: (file) => file.startsWith('core/config/'),
-      to: (target) => !/^core\/(config|harnesses)\//.test(target) && target !== 'core/types.ts',
+      name: 'src/project imports only src/project, src/types.ts and src/plugin.ts',
+      from: (file) => file.startsWith('src/project/'),
+      to: (target) =>
+        !target.startsWith('src/project/') && !['src/types.ts', 'src/plugin.ts'].includes(target),
     },
     {
-      // Each tool's driver knows only its own tool; the engine decides what to do with it.
-      name: 'core/harnesses imports only core/harnesses, core/shared and core/types.ts',
-      from: (file) => file.startsWith('core/harnesses/'),
-      to: (target) => !/^core\/(harnesses|shared)\//.test(target) && target !== 'core/types.ts',
+      // The hook reads runner calls with the CLI's parser, but never runs setup or the factory.
+      name: 'the hook does not import the factory or setup',
+      from: (file) => file.startsWith('src/hook/'),
+      to: (target) => /^src\/(factory|setup)\//.test(target),
     },
     {
-      name: 'core/guard does not import workflow, factory, install, setup or the CLI',
-      from: (file) => file.startsWith('core/guard/'),
-      to: (target) => /^core\/(workflow|factory|install|setup)\/|^core\/cli\.ts$/.test(target),
-    },
-    {
-      name: 'only the factory and entry points import core/factory',
-      from: (file) => file.startsWith('core/') && !file.startsWith('core/factory/'),
-      to: (target) => target.startsWith('core/factory/'),
+      name: 'only the factory and entry points import src/factory',
+      from: (file) => file.startsWith('src/') && !file.startsWith('src/factory/'),
+      to: (target) => target.startsWith('src/factory/'),
     },
   ];
 
@@ -99,13 +95,13 @@ function cycle(graph: Map<string, string[]>) {
   return null;
 }
 
-test('core has no import cycles', () => {
-  const core = sources.filter((file) => file.startsWith('core/'));
-  const graph = new Map(core.map((file) => [file, imports(file)]));
+test('src has no import cycles', () => {
+  const src = sources.filter((file) => file.startsWith('src/'));
+  const graph = new Map(src.map((file) => [file, imports(file)]));
   assert.equal(cycle(graph)?.join(' -> ') ?? null, null);
 });
 
 test('the import scan sees relative imports', () => {
-  assert.ok(imports('bin/hook.ts').includes('core/runtime.ts'));
-  assert.ok(imports('bin/halvard.ts').includes('core/workflow/complete.ts'));
+  assert.ok(imports('bin/hook.ts').includes('src/hook/handle.ts'));
+  assert.ok(imports('bin/halvard.ts').includes('src/workflow/complete.ts'));
 });

@@ -1,13 +1,13 @@
-import type { ProjectConfig } from '../core/types.ts';
+import type { ProjectConfig } from '../src/types.ts';
 import './environment.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { pluginRoot, quote } from '../core/shared/plugin.ts';
-import { sessionKey } from '../core/state.ts';
-import { loadProject } from '../core/project.ts';
-import { skills } from '../core/context.ts';
+import { pluginRoot, quote } from '../src/plugin.ts';
+import { sessionKey } from '../src/state.ts';
+import { loadProject } from '../src/project/project.ts';
+import { skills } from '../src/hook/context.ts';
 import { fixture, call } from './hook-fixture.ts';
 
 test('skills that commit stage code by name and ask before including workflow files', () => {
@@ -29,7 +29,7 @@ test('skills that commit stage code by name and ask before including workflow fi
 test('required bundled skills load and project overrides retain precedence', async (t) => {
   const root = fixture(t, { requiredSkills: ['halvard-test'] });
   // Validating before bundled discovery rejects a required skill shipped with the package.
-  for (const harness of ['pi', 'claude', 'codex']) {
+  for (const harness of ['claude', 'codex']) {
     const { context } = await call(root, harness, 'SessionStart');
     assert.match(context!, /Loaded required skill: .*skills\/halvard-test\/SKILL\.md/);
     assert.match(context!, /Choose the interface where real callers observe behavior/);
@@ -54,7 +54,7 @@ test('required bundled skills load and project overrides retain precedence', asy
 test('startup context reports defaults when the project configuration is absent', async (t) => {
   const root = fixture(t);
   rmSync(join(root, '.halvard.json'));
-  for (const harness of ['pi', 'claude', 'codex']) {
+  for (const harness of ['claude', 'codex']) {
     const { context } = await call(root, harness, 'SessionStart');
     // Unconditionally naming the file sends agents to a nonexistent configuration.
     assert.match(context!, /Project configuration: defaults \(no \.halvard\.json\)/);
@@ -101,7 +101,7 @@ test('startup context prints the session review command only when review is requ
   const key = sessionKey(root, 'claude', 'test-session');
   assert.ok(
     (await call(root, 'claude', 'SessionStart')).context!.includes(
-      `Run independent review with: node ${runner} review <task-file> --author claude --reviewer <reviewer> --round <n> --gate-session ${key}`,
+      `Run independent review with: node ${runner} review <task-file> --author claude --round <n> --gate-session ${key}`,
     ),
   );
   const config = JSON.parse(readFileSync(join(root, '.halvard.json'), 'utf8'));
@@ -111,23 +111,15 @@ test('startup context prints the session review command only when review is requ
   );
   assert.ok(
     (await call(root, 'claude', 'SessionStart')).context!.includes(
-      `Run independent review with: REVIEW_GATE_SESSION=${key} HALVARD_RUNNER=${runner} 'scripts/review.sh' <task-file> claude <reviewer> [round]`,
+      `Run independent review with: REVIEW_GATE_SESSION=${key} HALVARD_RUNNER=${runner} 'scripts/review.sh' <task-file> claude [round]`,
     ),
   );
 });
 
-test('startup context names the reviewer assigned to the session harness', async (t) => {
-  const root = realpathSync(
-    fixture(t, { workflow: { requireReview: true, reviewers: { claude: { reviewer: 'codex' } } } }),
-  );
-  assert.match(
-    (await call(root, 'claude', 'SessionStart')).context!,
-    /review <task-file> --author claude --reviewer codex --round <n>/,
-  );
-  assert.match(
-    (await call(root, 'codex', 'SessionStart')).context!,
-    /No configured independent reviewer for codex/,
-  );
+test('startup context names the other harness as the reviewer', async (t) => {
+  const root = realpathSync(fixture(t, { workflow: { requireReview: true } }));
+  assert.match((await call(root, 'claude', 'SessionStart')).context!, /codex reviews your work/);
+  assert.match((await call(root, 'codex', 'SessionStart')).context!, /claude reviews your work/);
 });
 
 test('Herdr team skill is discoverable as a bundled skill without requiredSkills', (t) => {
@@ -136,5 +128,5 @@ test('Herdr team skill is discoverable as a bundled skill without requiredSkills
   assert.ok(team);
   assert.equal(team.bundled, true);
   assert.match(team.description, /only when the user explicitly asks/);
-  assert.match(team.content, /The lead approves teammates' requests by default/);
+  assert.match(team.content, /the lead answers a worker's prompt/);
 });

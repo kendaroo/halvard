@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test';
-import type { Action } from '../core/types.ts';
+import type { Action } from '../src/types.ts';
 import './environment.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -17,10 +17,10 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { fingerprint, sessionKey } from '../core/state.ts';
-import { handle } from '../core/runtime.ts';
-import { runGate } from '../core/workflow/gate.ts';
-import { claimsDone } from '../core/workflow/status.ts';
+import { fingerprint, sessionKey } from '../src/state.ts';
+import { handle } from '../src/hook/handle.ts';
+import { runGate } from '../src/workflow/gate.ts';
+import { claimsDone } from '../src/workflow/status.ts';
 
 function repo(t: TestContext, config = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-state-status-')));
@@ -145,7 +145,7 @@ test('nested Git checkout content and branch changes invalidate the parent finge
   assert.notEqual(fingerprint(root), changed);
 });
 
-for (const harness of ['pi', 'claude', 'codex']) {
+for (const harness of ['claude', 'codex']) {
   test(`${harness}: custom completion text accepts a managed status-only edit`, async (t) => {
     const root = repo(t, { doneMarker: 'complete.', workflow: { requireReview: true } });
     mkdirSync(join(root, 'docs/tasks'), { recursive: true });
@@ -234,7 +234,7 @@ for (const worktree of [false, true]) {
   });
 }
 
-for (const harness of ['pi', 'claude', 'codex']) {
+for (const harness of ['claude', 'codex']) {
   test(`${harness}: dollar completion markers render literally`, async (t) => {
     const root = repo(t, { doneMarker: '$& complete.', workflow: { requireReview: true } });
     mkdirSync(join(root, 'docs/tasks'), { recursive: true });

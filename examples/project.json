@@ -16,15 +16,10 @@
     ".agents/skills"
   ],
   "requiredSkills": [],
-  "readCommands": [],
   "extensions": [],
   "workflow": {
     "baseBranch": "main",
     "taskDirectory": "docs/tasks",
-    "requireReview": true,
-    "reviewers": {
-      "claude": {},
-      "codex": {}
-    }
+    "requireReview": true
   }
 }

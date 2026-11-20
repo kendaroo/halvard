@@ -1,24 +1,22 @@
 // Halvard's rules for a team and a task file, as the watchtower reads them. This module
 // imports nothing from Herdr, so tests check it against the engine's own rules:
-// core/config/team.ts for the team and core/workflow/tasks.ts for task metadata.
+// src/project/config.ts for the team and src/workflow/tasks.ts for task metadata.
 
-export const HARNESSES = ["pi", "claude", "codex", "grok", "cursor"];
+export const HARNESSES = ["claude", "codex"];
 const isHarness = (value) => typeof value === "string" && HARNESSES.includes(value);
 const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
-const ROLES = ["lead", "dev", "reviewer", "investigator", "monitor"];
+const ROLES = ["lead", "dev", "reviewer", "monitor"];
 const MONITOR = ["watch", "nudge", "approve"];
 const APPROVALS = ["reads-edits-gate", "none"];
 
-// The team with its investigator ({ lead, dev, reviewer, investigator }), or null when
-// Halvard would refuse it.
+// The team ({ lead, dev, reviewer }), or null when Halvard would refuse it. With two
+// harnesses one of them fills two roles; only the dev and its reviewer must differ.
 export function validTeam(team) {
   if (!isObject(team)) return null;
   if (Object.keys(team).some((key) => !ROLES.includes(key))) return null;
   if (![team.lead, team.dev, team.reviewer].every(isHarness)) return null;
-  const investigator = team.investigator ?? null;
-  if (investigator !== null && !isHarness(investigator)) return null;
-  if (team.lead === team.dev || team.reviewer === team.dev) return null;
+  if (team.reviewer === team.dev) return null;
   if (team.monitor !== undefined) {
     const monitor = team.monitor;
     if (!isObject(monitor) || Object.keys(monitor).some((key) => !MONITOR.includes(key))) return null;
@@ -26,7 +24,7 @@ export function validTeam(team) {
     if (monitor.nudge !== undefined && typeof monitor.nudge !== "boolean") return null;
     if (monitor.approve !== undefined && !APPROVALS.includes(monitor.approve)) return null;
   }
-  return { lead: team.lead, dev: team.dev, reviewer: team.reviewer, investigator };
+  return { lead: team.lead, dev: team.dev, reviewer: team.reviewer };
 }
 
 const METADATA = /^<!-- halvard (.+) -->$/m;

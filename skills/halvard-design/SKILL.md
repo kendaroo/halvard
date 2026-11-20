@@ -9,6 +9,6 @@ For consequential choices, compare two structurally different approaches. Assume
 
 Record the decision and tradeoff in the task. Repeated workarounds or escapes from the type model are evidence to revisit the design. Do not keep adding special cases to protect a disproven premise.
 
-Parallel exploration is optional, subject to authorization and harness capabilities. No fixed model or Cursor-only tool is required.
+Parallel exploration is optional, subject to authorization and harness capabilities. No fixed model is required.
 
 Adapted from Pstack architect and Matt Pocock codebase-design; see ../../UPSTREAM.md.

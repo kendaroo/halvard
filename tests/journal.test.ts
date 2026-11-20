@@ -18,24 +18,23 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { handle } from '../core/runtime.ts';
-import { toHookPayload } from '../core/harnesses/index.ts';
-import { journalSettings } from '../core/config/journal.ts';
-import { personalSettings } from '../core/config/workflow.ts';
-import { dataRoot, personalRoot, retroLogRoot, workspaceRoot } from '../core/config/paths.ts';
-import { loadProject } from '../core/project.ts';
-import { repoLogDirectory, writeEvent } from '../core/events.ts';
-import { startTask } from '../core/workflow/tasks.ts';
-import { runGate } from '../core/workflow/gate.ts';
-import { sessionKey } from '../core/state.ts';
-import { pluginRoot, quote } from '../core/shared/plugin.ts';
+import { handle } from '../src/hook/handle.ts';
+import { journalSettings } from '../src/project/config.ts';
+import { personalSettings } from '../src/project/config.ts';
+import { dataRoot, personalRoot, retroLogRoot, workspaceRoot } from '../src/project/paths.ts';
+import { loadProject } from '../src/project/project.ts';
+import { repoLogDirectory, writeEvent } from '../src/events.ts';
+import { startTask } from '../src/workflow/tasks.ts';
+import { runGate } from '../src/workflow/gate.ts';
+import { sessionKey } from '../src/state.ts';
+import { pluginRoot, quote } from '../src/plugin.ts';
 import {
   commitVault,
   ingestTask,
   initVault,
   journalMilestone,
   retroEntries,
-} from '../core/workflow/journal.ts';
+} from '../src/extras/journal.ts';
 
 const identity = ['-c', 'user.name=F', '-c', 'user.email=f@example.invalid'];
 const git = (cwd: string, args: string[]) =>
@@ -635,49 +634,10 @@ test('a review command reminds about the task it names, whatever its session', a
     hook_event_name: 'PostToolUse',
     tool_name: 'Bash',
     tool_input: {
-      command: 'REVIEW_GATE_SESSION=dev-key scripts/review.sh docs/tasks/third.md codex claude 1',
+      command: 'REVIEW_GATE_SESSION=dev-key scripts/review.sh docs/tasks/third.md codex 1',
     },
   });
   assert.match(wrapped.context ?? '', /task third reached a passing review/);
-});
-
-test('a Cursor shell result with no exit status counts only a pass it just recorded', async (t) => {
-  const root = repo(t);
-  personal(t, { vault: join(temp(t, 'journal-vault-'), 'brain') });
-  startTask(root, { id: 'cart', title: 'Cart', author: 'claude' });
-  const runner = `node ${quote(resolve(pluginRoot, 'bin/halvard.ts'))}`;
-  const cursor = (command: string) =>
-    handle(
-      'cursor',
-      toHookPayload('cursor', {
-        cwd: root,
-        workspace_roots: [root],
-        conversation_id: 'c1',
-        hook_event_name: 'afterShellExecution',
-        command,
-        output: '',
-      }),
-    );
-  const log = join(repoLogDirectory(root), 'cart', 'events.jsonl');
-  const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  mkdirSync(dirname(log), { recursive: true });
-  // An hour-old pass, then a gate that failed just now and a review that left no record.
-  writeFileSync(
-    log,
-    [
-      { at: hourAgo, kind: 'gate', task: 'cart', passed: true },
-      { at: hourAgo, kind: 'review', task: 'cart', verdict: 'pass' },
-    ]
-      .map((event) => JSON.stringify(event))
-      .join('\n') + '\n',
-  );
-  writeEvent(root, 'gate', { task: 'cart', passed: false, branch: 'feature/cart' });
-  assert.equal((await cursor(`${runner} gate somekey`)).context, undefined);
-  const review = `${runner} review docs/tasks/cart.md --author claude --reviewer codex --round 1 --gate-session k`;
-  assert.equal((await cursor(review)).context, undefined);
-  // A pass recorded by this very command counts.
-  writeEvent(root, 'review', { task: 'cart', verdict: 'pass', branch: 'feature/cart' });
-  assert.match((await cursor(review)).context ?? '', /task cart reached a passing review/);
 });
 
 test('the guard runs the journal commands on a protected branch but not in read-only runs', async (t) => {

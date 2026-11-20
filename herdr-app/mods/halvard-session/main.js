@@ -9,7 +9,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { panes, props, run, shared, theme } from "herdr";
 
-const ROLE = { lead: "jarl", dev: "smith", reviewer: "skald", investigator: "seer" };
+const ROLE = { lead: "jarl", dev: "smith", reviewer: "skald" };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 

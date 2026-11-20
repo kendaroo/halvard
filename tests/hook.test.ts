@@ -1,4 +1,4 @@
-import type { NativeHookOutput } from '../core/types.ts';
+import type { NativeHookOutput } from '../src/types.ts';
 import './environment.ts';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';

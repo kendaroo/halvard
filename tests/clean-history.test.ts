@@ -17,7 +17,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import type { HistoryProcess } from '../core/workflow/clean-history.ts';
+import type { HistoryProcess } from '../src/extras/history.ts';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -27,10 +27,10 @@ import {
   historyHarnesses,
   planClean,
   saveCleanPlan,
-} from '../core/workflow/clean-history.ts';
-import { skills } from '../core/context.ts';
-import { loadProject } from '../core/project.ts';
-import { pluginRoot } from '../core/shared/plugin.ts';
+} from '../src/extras/history.ts';
+import { skills } from '../src/hook/context.ts';
+import { loadProject } from '../src/project/project.ts';
+import { pluginRoot } from '../src/plugin.ts';
 
 test('running harness prompt appends and new live children do not expand reviewed deletion', (t) => {
   const { put } = fixture(t);
@@ -86,7 +86,6 @@ function fixture(t: TestContext) {
     'HALVARD_WORKSPACE',
     'HALVARD_HOME',
     'CLAUDE_CODE_SESSION_ID',
-    'PI_CODING_AGENT_DIR',
   ] as const;
   const previous = keys.map((key) => process.env[key]);
   const values = [
@@ -158,26 +157,6 @@ test('live Claude preserves non-ID sidecars since the oldest mapped start or PID
   );
   const unmapped = planClean({ harnesses: ['claude'], processes: [{ pid: 999, comm: 'claude' }] });
   for (const path of recent) assert.ok(unmapped.keptLive.some((entry) => entry.path === path));
-});
-
-test('Pi override is used for cleanup and digest and unsafe overridden roots refuse', async (t) => {
-  const { home, put } = fixture(t);
-  const defaultFile = put('.pi/agent/sessions/default.jsonl');
-  process.env.PI_CODING_AGENT_DIR = join(home, 'custom-pi');
-  const custom = put(
-    'custom-pi/sessions/custom.jsonl',
-    JSON.stringify({ type: 'message', message: { role: 'user', content: 'Custom prompt' } }),
-  );
-  assert.equal((await digestHistory({ harnesses: ['pi'] }))[0]!.firstPrompt, 'Custom prompt');
-  const file = saveCleanPlan(planClean({ harnesses: ['pi'], processes: [] }));
-  applyClean(file, 'DELETE', { processes: [] });
-  rmSync(file);
-  assert.equal(existsSync(defaultFile), true);
-  assert.equal(existsSync(custom), false);
-  process.env.PI_CODING_AGENT_DIR = home;
-  assert.throws(() => planClean({ harnesses: ['pi'], processes: [] }), /Unsafe/);
-  process.env.PI_CODING_AGENT_DIR = process.env.CODEX_HOME;
-  assert.throws(() => planClean({ harnesses: ['pi'], processes: [] }), /overlap/);
 });
 
 test('Claude digest ignores subagents and sidechains and merges main transcript fragments', async (t) => {
@@ -306,8 +285,6 @@ test('digest refuses the same unsafe and overlapping roots as planning', async (
   process.env.CLAUDE_CONFIG_DIR = process.env.CODEX_HOME;
   await assert.rejects(digestHistory({ harnesses: ['claude'] }), /overlap/);
   process.env.CLAUDE_CONFIG_DIR = original;
-  process.env.PI_CODING_AGENT_DIR = home;
-  await assert.rejects(digestHistory({ harnesses: ['pi'] }), /Unsafe/);
 });
 
 test('history cleaning removes only chosen harnesses and always team workspaces', (t) => {
@@ -384,9 +361,6 @@ test('every allowlisted category is removed and unrelated payloads survive', (t)
     '.claude/projects/repo/MEMORY.md',
     '.claude/projects/repo/memory/MEMORY.md',
     '.claude/projects/repo/unknown.txt',
-    '.pi/agent/sessions/repo/old.jsonl',
-    '.pi/agent/sessions/.DS_Store',
-    '.pi/agent/.DS_Store',
     ...[
       'sessions',
       'archived_sessions',
@@ -419,6 +393,8 @@ test('every allowlisted category is removed and unrelated payloads survive', (t)
     '.claude/daemon/data',
     '.claude/security/other.json',
     '.claude/sessions/not-a-pid.json',
+    // Pi is not a Halvard harness, so its history is unrelated data.
+    '.pi/agent/sessions/repo/old.jsonl',
     '.pi/agent/auth.json',
     '.pi/agent/settings.json',
     '.pi/agent/bin/pi',
@@ -471,45 +447,6 @@ test('Claude PID metadata and Codex writer locks protect live sessions and defer
   rmSync(file);
 });
 
-test('idle Pi keeps the newest stale transcript in each project and removes older history', (t) => {
-  const { put } = fixture(t);
-  const now = Date.now();
-  const old = put('.pi/agent/sessions/repo/old.jsonl');
-  const newest = put('.pi/agent/sessions/repo/newest.jsonl');
-  const other = put('.pi/agent/sessions/another/only.jsonl');
-  for (const path of [old, newest, other]) {
-    const age = path === old ? 1200000 : 900000;
-    utimesSync(path, new Date(now - age), new Date(now - age));
-  }
-  const processes = [{ pid: 42, comm: 'pi' }];
-  const plan = planClean({ harnesses: ['pi'], processes, now });
-  for (const path of [newest, other]) {
-    assert.ok(plan.keptLive.some((entry) => entry.path === path && /newest/i.test(entry.reason)));
-  }
-  assert.ok(plan.entries.some((entry) => entry.path === old));
-  const file = saveCleanPlan(plan);
-  applyClean(file, 'DELETE', { processes, now });
-  rmSync(file);
-  assert.equal(existsSync(old), false);
-  for (const path of [newest, other]) assert.equal(existsSync(path), true);
-  const stopped = saveCleanPlan(planClean({ harnesses: ['pi'], processes: [], now }));
-  applyClean(stopped, 'DELETE', { processes: [], now });
-  rmSync(stopped);
-  for (const path of [newest, other]) assert.equal(existsSync(path), false);
-});
-
-test('Pi retains recently modified sessions only while Pi runs', (t) => {
-  const { put } = fixture(t);
-  const recent = put('.pi/agent/sessions/repo/recent.jsonl');
-  const old = put('.pi/agent/sessions/repo/old.jsonl');
-  const now = Date.now();
-  utimesSync(old, new Date(now - 700000), new Date(now - 700000));
-  const plan = planClean({ harnesses: ['pi'], processes: [{ pid: 1, comm: 'pi' }], now });
-  assert.ok(plan.keptLive.some((entry) => entry.path === recent));
-  assert.ok(plan.entries.some((entry) => entry.path === old));
-  assert.equal(planClean({ harnesses: ['pi'], processes: [], now }).keptLive.length, 0);
-});
-
 test('matched links are removed without following targets; linked roots are refused', (t) => {
   const { home, put } = fixture(t);
   const outside = put('outside/treasure.txt');
@@ -550,9 +487,9 @@ test('overlapping personal data and configured global memory cannot be swept', (
 
 test('changed and newly live entries are skipped while the rest are removed', (t) => {
   const { put } = fixture(t);
-  const child = put('.pi/agent/sessions/repo/old.jsonl');
-  const other = put('.pi/agent/sessions/other/old.jsonl');
-  const file = saveCleanPlan(planClean({ harnesses: ['pi'], processes: [] }));
+  const child = put('.claude/projects/repo/old.jsonl');
+  const other = put('.claude/projects/other/old.jsonl');
+  const file = saveCleanPlan(planClean({ harnesses: ['claude'], processes: [] }));
   assert.equal(lstatSync(file).mode & 0o077, 0);
   writeFileSync(child, 'changed history');
   const result = applyClean(file, 'DELETE', { processes: [] });
@@ -563,36 +500,11 @@ test('changed and newly live entries are skipped while the rest are removed', (t
   assert.equal(existsSync(child), true);
   assert.equal(existsSync(other), false);
   rmSync(file);
-  const liveFile = saveCleanPlan(planClean({ harnesses: ['pi'], processes: [] }));
-  const live = applyClean(liveFile, 'DELETE', { processes: [{ pid: 42, comm: 'pi' }] });
+  const liveFile = saveCleanPlan(planClean({ harnesses: ['claude'], processes: [] }));
+  const live = applyClean(liveFile, 'DELETE', { processes: [{ pid: 42, comm: 'claude' }] });
   assert.ok(live.skipped.some((entry) => /Now live/.test(entry.reason)));
   assert.equal(existsSync(child), true);
   rmSync(liveFile);
-});
-
-test('a new transcript skips only its own Pi project and Claude project folders go whole', (t) => {
-  const { home, put } = fixture(t);
-  const id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
-  process.env.CLAUDE_CODE_SESSION_ID = id;
-  const busy = put('.pi/agent/sessions/busy/old.jsonl');
-  const idle = put('.pi/agent/sessions/idle/old.jsonl');
-  const live = put(`.claude/projects/repo/${id}.jsonl`);
-  const stale = [
-    put('.claude/projects/repo/old.jsonl'),
-    put('.claude/projects/repo/memory/MEMORY.md'),
-    put('.claude/projects/gone/memory/MEMORY.md'),
-  ];
-  const file = saveCleanPlan(planClean({ harnesses: ['claude', 'pi'], processes: [] }));
-  const fresh = put('.pi/agent/sessions/busy/new.jsonl');
-  const result = applyClean(file, 'DELETE', { processes: [] });
-  assert.deepEqual(
-    result.skipped.map((entry) => entry.path),
-    [dirname(busy)],
-  );
-  for (const path of [busy, fresh, live]) assert.equal(existsSync(path), true, path);
-  for (const path of [idle, ...stale]) assert.equal(existsSync(path), false, path);
-  assert.equal(existsSync(join(home, '.claude/projects/gone')), false);
-  rmSync(file);
 });
 
 test('IDE locks stay while their recorded process runs', (t) => {
@@ -617,7 +529,7 @@ test('overridden workspace roots do not bypass harness allowlists or database de
   const config = put('.codex/config.toml');
   const data = put('.codex/sessions/year/old.jsonl');
   assert.throws(
-    () => planClean({ harnesses: ['pi'], processes: [{ pid: 123, comm: 'codex' }] }),
+    () => planClean({ harnesses: ['claude'], processes: [{ pid: 123, comm: 'codex' }] }),
     /overlap/,
   );
   for (const path of [db, config, data]) assert.equal(existsSync(path), true);
@@ -635,7 +547,10 @@ test('unsafe roots, ancestors and overlapping roots are refused before planning'
     );
     process.env.CLAUDE_CONFIG_DIR = originalClaude;
     process.env.HALVARD_WORKSPACE = unsafe;
-    assert.throws(() => planClean({ harnesses: ['pi'], processes: [] }), /unsafe|home|ancestor/i);
+    assert.throws(
+      () => planClean({ harnesses: ['claude'], processes: [] }),
+      /unsafe|home|ancestor/i,
+    );
     process.env.HALVARD_WORKSPACE = originalWorkspace;
   }
   process.env.CLAUDE_CONFIG_DIR = process.env.CODEX_HOME;
@@ -644,9 +559,9 @@ test('unsafe roots, ancestors and overlapping roots are refused before planning'
   assert.throws(() => planClean({ harnesses: ['claude'], processes: [] }), /overlap/);
   process.env.CLAUDE_CONFIG_DIR = originalClaude;
   process.env.HALVARD_WORKSPACE = dirname(process.env.HALVARD_HOME!);
-  assert.throws(() => planClean({ harnesses: ['pi'], processes: [] }), /personal/i);
+  assert.throws(() => planClean({ harnesses: ['claude'], processes: [] }), /personal/i);
   process.env.HALVARD_WORKSPACE = process.env.HALVARD_HOME;
-  assert.throws(() => planClean({ harnesses: ['pi'], processes: [] }), /personal/i);
+  assert.throws(() => planClean({ harnesses: ['claude'], processes: [] }), /personal/i);
   process.env.HALVARD_WORKSPACE = originalWorkspace;
   const alias = join(home, 'home-alias');
   symlinkSync(home, alias);
@@ -666,7 +581,7 @@ test('summary folders and their real paths may never lie inside cleanup roots', 
   assert.throws(() => planClean({ harnesses: ['claude'], processes: [] }), /summar/i);
   rmSync(summary);
   process.env.HALVARD_WORKSPACE = summary;
-  assert.throws(() => planClean({ harnesses: ['pi'], processes: [] }), /summar/i);
+  assert.throws(() => planClean({ harnesses: ['claude'], processes: [] }), /summar/i);
 });
 
 test('Codex companion hosts defer databases and keep writer locks and rollouts', (t) => {
@@ -796,12 +711,12 @@ test('running Codex defers its caches and names the processes to stop', (t) => {
 
 test('malformed or edited plans cannot authorize additional paths', (t) => {
   const { put } = fixture(t);
-  const history = put('.pi/agent/sessions/repo/old.jsonl');
-  const auth = put('.pi/agent/auth.json');
-  const plan = planClean({ harnesses: ['pi'], processes: [] });
+  const history = put('.claude/projects/repo/old.jsonl');
+  const auth = put('.claude/.credentials.json');
+  const plan = planClean({ harnesses: ['claude'], processes: [] });
   const file = saveCleanPlan(plan);
   plan.entries.push({
-    harness: 'pi',
+    harness: 'claude',
     path: auth,
     bytes: 7,
     mtimeMs: 0,
@@ -821,10 +736,10 @@ test('malformed or edited plans cannot authorize additional paths', (t) => {
 
 test('an escaping saved path stops the run before any removal', (t) => {
   const { home, put } = fixture(t);
-  const history = put('.pi/agent/sessions/repo/old.jsonl');
+  const history = put('.claude/projects/repo/old.jsonl');
   const outside = put('outside/treasure.txt');
-  for (const path of [outside, join(home, '.pi/agent/sessions/../../../outside/treasure.txt')]) {
-    const plan = planClean({ harnesses: ['pi'], processes: [] });
+  for (const path of [outside, join(home, '.claude/projects/../../../outside/treasure.txt')]) {
+    const plan = planClean({ harnesses: ['claude'], processes: [] });
     plan.entries.push({ ...plan.entries[0]!, path });
     const file = saveCleanPlan(plan);
     assert.throws(() => applyClean(file, 'DELETE', { processes: [] }), /escapes root/);
@@ -916,18 +831,20 @@ test('CLI plans, digests and applies only a fixture home using an injected proce
   const ps = put('tools/ps', `#!${process.execPath}\nprocess.stdout.write('');\n`);
   chmodSync(ps, 0o700);
   const transcript = put(
-    '.pi/agent/sessions/repo/old.jsonl',
+    '.claude/projects/repo/old.jsonl',
     [
       JSON.stringify({
-        type: 'session',
-        id: 'summary-fixture',
+        type: 'user',
+        sessionId: 'summary-fixture',
         cwd: '/invented/project',
         timestamp: '2026-01-01T00:00:00Z',
+        message: { content: 'fixture prompt' },
       }),
       JSON.stringify({
-        type: 'message',
+        type: 'assistant',
+        sessionId: 'summary-fixture',
         timestamp: '2026-01-02T00:00:00Z',
-        message: { role: 'user', content: 'fixture prompt' },
+        message: { content: 'answer' },
       }),
     ].join('\n') + '\n',
   );
@@ -938,18 +855,18 @@ test('CLI plans, digests and applies only a fixture home using an injected proce
       env,
       encoding: 'utf8',
     });
-  const preview = run('history-plan', '--harness', 'pi');
+  const preview = run('history-plan', '--harness', 'claude');
   assert.equal(preview.status, 0, preview.stderr);
   const value: unknown = JSON.parse(preview.stdout);
   assert.ok(
     value && typeof value === 'object' && 'planFile' in value && typeof value.planFile === 'string',
   );
-  const digest = run('history-digest', '--harness', 'pi');
+  const digest = run('history-digest', '--harness', 'claude');
   assert.equal(digest.status, 0, digest.stderr);
   assert.match(digest.stdout, /fixture prompt/);
   assert.deepEqual(JSON.parse(digest.stdout), [
     {
-      harness: 'pi',
+      harness: 'claude',
       project: '/invented/project',
       id: 'summary-fixture',
       firstTimestamp: '2026-01-01T00:00:00.000Z',
@@ -993,17 +910,6 @@ test('digest streams harness formats and exposes only compact session fields', a
     ]),
   );
   put(
-    '.pi/agent/sessions/repo/file.jsonl',
-    lines([
-      { type: 'session', id: 'pi-session', cwd: '/pi', timestamp: '2026-01-01T00:00:00Z' },
-      {
-        type: 'message',
-        timestamp: '2026-01-02T00:00:00Z',
-        message: { role: 'user', content: [{ type: 'text', text: 'Pi prompt' }] },
-      },
-    ]),
-  );
-  put(
     '.codex/sessions/year/file.jsonl',
     lines([
       { type: 'session_meta', payload: { id: 'codex-session', cwd: '/codex' } },
@@ -1022,13 +928,12 @@ test('digest streams harness formats and exposes only compact session fields', a
     '.codex/history.jsonl',
     lines([{ session_id: 'recall-only', ts: 1767225600, text: 'Recall prompt' }]),
   );
-  const digests = await digestHistory({ harnesses: ['claude', 'pi', 'codex'] });
+  const digests = await digestHistory({ harnesses: ['claude', 'codex'] });
   const claude = digests.find((digest) => digest.id === 'claude-session')!;
   assert.equal(claude.firstPrompt, 'x'.repeat(300));
   assert.equal(claude.promptCount, 1);
   assert.equal(claude.project, '/repo');
   assert.equal(claude.lastTimestamp, '2026-01-02T00:00:00.000Z');
-  assert.equal(digests.find((digest) => digest.id === 'pi-session')!.firstPrompt, 'Pi prompt');
   assert.equal(
     digests.find((digest) => digest.id === 'codex-session')!.firstPrompt,
     'Codex prompt',
@@ -1063,7 +968,7 @@ test('the skill ships in the catalog with user-only metadata and CLI grammar', (
   });
   assert.match(help.stdout, /history-plan/);
   assert.match(help.stdout, /history-clean/);
-  for (const selection of ['', 'all,pi', 'pi,pi', 'other']) {
+  for (const selection of ['', 'all,pi', 'pi', 'claude,claude', 'other']) {
     assert.throws(() => historyHarnesses(selection));
   }
 });

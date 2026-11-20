@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test';
-import type { ProjectConfig } from '../core/types.ts';
+import type { ProjectConfig } from '../src/types.ts';
 import './environment.ts';
 import assert from 'node:assert/strict';
 import {
@@ -21,10 +21,10 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import test from 'node:test';
-import { loadProject, git } from '../core/project.ts';
-import { eligibleReviewers, reviewerChoices } from '../core/config/reviewers.ts';
-import { flowConfig, personalSettings } from '../core/config/workflow.ts';
-import { handoffTask, readTask, taskWorkspace } from '../core/workflow/tasks.ts';
+import { loadProject, git } from '../src/project/project.ts';
+import { flowConfig, personalSettings } from '../src/project/config.ts';
+import { headlessReviewer } from '../src/workflow/review.ts';
+import { handoffTask, readTask, taskWorkspace } from '../src/workflow/tasks.ts';
 import {
   parseVerdict,
   runReview as rawReview,
@@ -34,16 +34,19 @@ import {
   reviewKey,
   reviewDigests,
   changedSince,
-} from '../core/workflow/review.ts';
-import { fingerprint, sessionKey, withState } from '../core/state.ts';
-import { handle } from '../core/runtime.ts';
-import { runGate } from '../core/workflow/gate.ts';
-import { eventFile, readEvents, repoLogDirectory } from '../core/events.ts';
+} from '../src/workflow/review.ts';
+import { fingerprint, sessionKey, withState } from '../src/state.ts';
+import { handle } from '../src/hook/handle.ts';
+import { runGate } from '../src/workflow/gate.ts';
+import { eventFile, readEvents, repoLogDirectory } from '../src/events.ts';
 import { fixture, runReview, fakeReviewers, start } from './review-fixture.ts';
-import { pluginRoot } from '../core/shared/plugin.ts';
+import { pluginRoot } from '../src/plugin.ts';
 
-for (const [author, choices] of Object.entries(reviewerChoices)) {
-  for (const reviewer of choices) {
+for (const [author, reviewer] of [
+  ['claude', 'codex'],
+  ['codex', 'claude'],
+] as [string, string][]) {
+  {
     test(`${author} to ${reviewer}: two independent subprocess rounds produce a tree-bound receipt`, async (t) => {
       const root = fixture(t);
       const task = start(root, author);
@@ -81,15 +84,6 @@ for (const [author, choices] of Object.entries(reviewerChoices)) {
       }
       if (reviewer === 'codex') {
         assert.equal(invocation.args[invocation.args.indexOf('--sandbox') + 1], 'read-only');
-      }
-      if (reviewer === 'cursor') {
-        assert.equal(invocation.args[invocation.args.indexOf('--mode') + 1], 'ask');
-      }
-      if (reviewer === 'grok') {
-        assert.match(
-          invocation.args[invocation.args.indexOf('--disallowed-tools') + 1]!,
-          /search_replace.*run_terminal_command/,
-        );
       }
       assert.equal(fingerprint(root), before);
       writeFileSync(join(root, 'source.txt'), 'changed after review');
@@ -134,29 +128,13 @@ test('a review event names the chat whose gate it checked', async (t) => {
   assert.equal(review.session, reviewKey(readTask(loadProject(root), task.task)));
 });
 
-test('an assigned reviewer is the only one accepted and its model reaches the command', async (t) => {
-  const root = fixture(t, {
-    reviewers: { codex: { reviewer: 'claude', model: 'opus' }, ollama: { model: 'test-model' } },
-  });
-  const workflow = loadProject(root).config.workflow;
-  assert.deepEqual(eligibleReviewers(workflow, 'codex'), ['claude']);
-  // Unassigned authors choose only among entries without an assignment.
-  assert.deepEqual(eligibleReviewers(workflow, 'claude'), ['ollama']);
-  assert.deepEqual(eligibleReviewers(workflow, 'pi'), []);
+test('the other harness reviews, with the model its settings name', async (t) => {
+  const root = fixture(t, { reviewers: { claude: { model: 'opus' } } });
   const task = start(root);
   const log = fakeReviewers(t);
   writeFileSync(join(root, 'source.txt'), 'implementation change');
-  for (const reviewer of ['ollama', 'codex']) {
-    await assert.rejects(
-      runReview(root, task.task, { author: 'codex', reviewer, round: 1 }),
-      /claude is the configured reviewer for codex/,
-    );
-  }
-  const result = await runReview(root, task.task, {
-    author: 'codex',
-    reviewer: 'claude',
-    round: 1,
-  });
+  const result = await runReview(root, task.task, { author: 'codex', round: 1 });
+  assert.equal(result.reviewer, 'claude');
   assert.equal(result.requestedModel, 'opus');
   const { args } = JSON.parse(readFileSync(log, 'utf8')) as { args: string[] };
   assert.equal(args[args.indexOf('--model') + 1], 'opus');
@@ -166,17 +144,26 @@ test('an assigned reviewer is the only one accepted and its model reaches the co
   );
 });
 
-test('a same-harness reviewer needs an explicit model and never reviews in a pane', async (t) => {
-  assert.throws(
-    () => flowConfig({ reviewers: { claude: { reviewer: 'claude' } } }),
-    /claude reviewing its own work requires an explicit model/,
+test('when the other harness does not answer, a fresh session of the author reviews', async (t) => {
+  assert.equal(
+    headlessReviewer('claude', undefined, () => true),
+    'codex',
   );
-  const root = fixture(t, { reviewers: { claude: { reviewer: 'claude', model: 'opus' } } });
+  assert.equal(
+    headlessReviewer('claude', undefined, () => false),
+    'claude',
+  );
+  assert.equal(
+    headlessReviewer('claude', 'claude', () => true),
+    'claude',
+  );
+  const root = fixture(t);
   const task = start(root, 'claude');
-  const log = fakeReviewers(t);
+  const log = fakeReviewers(t, 'pass', ['codex']);
   writeFileSync(join(root, 'source.txt'), 'implementation change');
   const gateSession = sessionKey(root, 'claude', 'review-test');
   await runGate(root, gateSession);
+  // A pane reviewer is never the author.
   await assert.rejects(
     rawReview(root, task.task, {
       author: 'claude',
@@ -185,75 +172,57 @@ test('a same-harness reviewer needs an explicit model and never reviews in a pan
       gateSession,
       pane: true,
     }),
-    /is not independent of author claude/,
+    /not the author/,
   );
-  const result = await runReview(root, task.task, {
-    author: 'claude',
-    reviewer: 'claude',
-    round: 1,
-  });
+  const result = await runReview(root, task.task, { author: 'claude', round: 1 });
   assert.equal(result.verdict, 'pass');
+  assert.equal(result.transport, 'self-fallback');
   const { name, args } = JSON.parse(readFileSync(log, 'utf8')) as { name: string; args: string[] };
   assert.equal(name, 'claude');
-  assert.equal(args[args.indexOf('--model') + 1], 'opus');
+  assert.equal(args[args.indexOf('--tools') + 1], '');
+  assert.match(
+    readFileSync(join(task.workspace, 'claude-review-round1.md'), 'utf8'),
+    /self-review fallback/,
+  );
 });
 
-test('a re-review must use the reviewer of the preceding round', async (t) => {
+test('a re-review keeps the reviewer of the preceding round', async (t) => {
   const root = fixture(t);
-  const task = start(root);
-  fakeReviewers(t, 'blocked');
+  const task = start(root, 'claude');
+  const dir = fakeReviewers(t, 'blocked', ['codex']);
   writeFileSync(join(root, 'source.txt'), 'implementation change');
-  await runReview(root, task.task, { author: 'codex', reviewer: 'claude', round: 1 });
-  await assert.rejects(
-    runReview(root, task.task, { author: 'codex', reviewer: 'ollama', round: 2 }),
-    /round 1 was reviewed by claude; re-review with the same reviewer/,
-  );
-  const second = await runReview(root, task.task, {
-    author: 'codex',
-    reviewer: 'claude',
-    round: 2,
-  });
+  const first = await runReview(root, task.task, { author: 'claude', round: 1 });
+  assert.equal(first.reviewer, 'claude');
+  // Codex answers by round 2, but the re-review stays with round 1's reviewer.
+  fakeReviewers(t, 'blocked');
+  void dir;
+  const second = await runReview(root, task.task, { author: 'claude', round: 2 });
   assert.equal(second.reviewer, 'claude');
   const paneRoot = fixture(t);
   const paneTask = start(paneRoot);
   const paneSession = sessionKey(paneRoot, 'codex', 'review-test');
   await runGate(paneRoot, paneSession);
-  writeFileSync(
-    join(paneTask.workspace, 'pi-verdict-round1.json'),
-    JSON.stringify({
-      verdict: 'blocked',
-      standards: 'Checked project rules and concrete source.',
-      spec: 'Checked the stated acceptance criteria.',
-      findings: [
-        { severity: 'blocking', location: 'source.txt:1', problem: 'Wrong', suggestion: 'Fix' },
-      ],
-    }),
-  );
-  const pane = (reviewer: string, round: number) =>
+  await assert.rejects(
     rawReview(paneRoot, paneTask.task, {
       author: 'codex',
-      reviewer,
-      round,
+      reviewer: 'codex',
+      round: 1,
       gateSession: paneSession,
       pane: true,
-    });
-  await pane('pi', 1);
-  await assert.rejects(pane('claude', 2), /round 1 was reviewed by pi/);
+    }),
+    /not the author/,
+  );
 });
 
-test('reviewer assignments are validated and a project assignment replaces a personal one', (t) => {
-  const bad: [unknown, RegExp][] = [
-    [{ ollama: { reviewer: 'claude' } }, /reviewer assignment for unknown author ollama/],
-    [{ claude: { reviewer: 'pi' } }, /invalid reviewer for author claude/],
-    [{ pi: { reviewer: 'ollama', model: 'm' } }, /ollama cannot review work by pi/],
-    [{ claude: { reviewer: 'codex', transport: 'pi' } }, /invalid codex reviewer settings/],
-    [{ claude: { reviewer: 'codex', command: 'evil' } }, /invalid codex reviewer settings/],
-    [{ codex: { reviewer: 'ollama' } }, /Ollama requires an explicit model/],
-  ];
-  for (const [reviewers, error] of bad) {
-    assert.throws(() => flowConfig({ reviewers }), error);
+test('reviewer settings allow only a model, and a project setting replaces a personal one', (t) => {
+  for (const reviewers of [
+    { ollama: { model: 'm' } },
+    { claude: { reviewer: 'codex' } },
+    { claude: { command: 'evil' } },
+    { codex: { transport: 'pi' } },
+  ]) {
+    assert.throws(() => flowConfig({ reviewers }), /reviewer/);
   }
-  flowConfig({ reviewers: { codex: { reviewer: 'ollama', model: 'm', transport: 'pi' } } });
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-personal-')));
   const previous = process.env.HALVARD_HOME;
   t.after(() => {
@@ -267,14 +236,12 @@ test('reviewer assignments are validated and a project assignment replaces a per
   process.env.HALVARD_HOME = home;
   writeFileSync(
     join(home, 'personal.json'),
-    JSON.stringify({
-      reviewers: { claude: { reviewer: 'codex' }, pi: { reviewer: 'codex' } },
-    }),
+    JSON.stringify({ reviewers: { claude: { model: 'personal' }, codex: { model: 'kept' } } }),
   );
-  const root = fixture(t, { reviewers: { claude: { reviewer: 'ollama', model: 'm' } } });
-  const workflow = loadProject(root).config.workflow;
-  assert.deepEqual(eligibleReviewers(workflow, 'claude'), ['ollama']);
-  assert.deepEqual(eligibleReviewers(workflow, 'pi'), ['codex']);
+  const root = fixture(t, { reviewers: { claude: { model: 'project' } } });
+  const { reviewers } = loadProject(root).config.workflow;
+  assert.equal(reviewers.claude!.model, 'project');
+  assert.equal(reviewers.codex!.model, 'kept');
 });
 
 test('a pane review records only the independent reviewer own verdict file', async (t) => {
@@ -284,14 +251,13 @@ test('a pane review records only the independent reviewer own verdict file', asy
   await runGate(root, gateSession);
   const review = (reviewer: string) =>
     rawReview(root, task.task, { author: 'codex', reviewer, round: 1, gateSession, pane: true });
-  for (const reviewer of ['codex', 'ollama']) {
-    await assert.rejects(review(reviewer), /is not independent of author codex/);
-  }
-  await assert.rejects(review('pi'), /pane reviewer has not written/);
-  const verdict = join(task.workspace, 'pi-verdict-round1.json');
+  await assert.rejects(review('codex'), /not the author/);
+  await assert.rejects(review('ollama'), /not the author/);
+  await assert.rejects(review('claude'), /pane reviewer has not written/);
+  const verdict = join(task.workspace, 'reviewer-verdict-round1.json');
   const elsewhere = join(root, 'elsewhere.json');
   symlinkSync(elsewhere, verdict);
-  await assert.rejects(review('pi'), /pane reviewer has not written/);
+  await assert.rejects(review('claude'), /pane reviewer has not written/);
   rmSync(verdict);
   writeFileSync(
     verdict,
@@ -302,11 +268,11 @@ test('a pane review records only the independent reviewer own verdict file', asy
       findings: [],
     }),
   );
-  const result = await review('pi');
+  const result = await review('claude');
   assert.equal(result.verdict, 'pass');
   assert.equal(result.transport, 'pane');
   assert.equal(result.model, 'pane session');
-  assert.ok(existsSync(join(task.workspace, 'pi-review-round1.md')));
+  assert.ok(existsSync(join(task.workspace, 'claude-review-round1.md')));
   assert.equal(await hasReview(loadProject(root), task.task, fingerprint(root)), true);
 });
 
@@ -396,6 +362,7 @@ test('nonzero reviewer exits report only a bounded trimmed stderr tail and grant
       writeFileSync(
         join(log, '..', 'claude'),
         `#!${process.execPath}
+if (process.argv.includes('--version')) process.exit(0);
 process.stdin.resume();
 process.stdin.on('end', () => {
   process.stderr.write(${JSON.stringify(stderr)}, () => process.exit(1));
@@ -484,10 +451,6 @@ test('self-review, wrong author, re-review first, and contradictory verdicts fai
   const root = fixture(t);
   const task = start(root);
   await assert.rejects(
-    runReview(root, task.task, { author: 'codex', reviewer: 'codex', round: 1 }),
-    /independent/,
-  );
-  await assert.rejects(
     runReview(root, task.task, { author: 'pi', reviewer: 'claude', round: 1 }),
     /author/,
   );
@@ -510,7 +473,7 @@ test('self-review, wrong author, re-review first, and contradictory verdicts fai
   assert.throws(() => parseVerdict('{"verdict":"pass","findings":[]}'), /standards/);
 });
 
-// An Ollama stand-in that returns whatever verdict the test sets and keeps the last prompt.
+// A Claude stand-in that returns whatever verdict the test sets and keeps the last prompt.
 function scriptedReviewer(t: TestContext) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-scripted-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -520,18 +483,20 @@ function scriptedReviewer(t: TestContext) {
     process.env.PATH = previous;
   });
   writeFileSync(
-    join(dir, 'ollama'),
+    join(dir, 'claude'),
     `#!${process.execPath}
 const fs = require('fs');
+if (process.argv.includes('--version')) process.exit(0);
 let input = '';
 process.stdin.on('data', (bytes) => (input += bytes));
 process.stdin.on('end', () => {
   fs.writeFileSync(${JSON.stringify(join(dir, 'prompt.txt'))}, input);
-  process.stdout.write(fs.readFileSync(${JSON.stringify(join(dir, 'verdict.json'))}, 'utf8'));
+  const result = fs.readFileSync(${JSON.stringify(join(dir, 'verdict.json'))}, 'utf8');
+  process.stdout.write(JSON.stringify({ result, is_error: false }));
 });
 `,
   );
-  chmodSync(join(dir, 'ollama'), 0o755);
+  chmodSync(join(dir, 'claude'), 0o755);
   return {
     returns: (verdict: string, findings: Record<string, string>[]) =>
       writeFileSync(
@@ -596,7 +561,7 @@ test('a re-review sees the files changed since the preceding round and new issue
   git(root, ['-c', 'user.name=F', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'more']);
   const task = start(root);
   const reviewer = scriptedReviewer(t);
-  const args = { author: 'codex', reviewer: 'ollama' };
+  const args = { author: 'codex' };
   writeFileSync(join(root, 'source.txt'), 'first attempt');
   writeFileSync(join(root, 'untouched.txt'), 'changed in round 1\n');
   reviewer.returns('blocked', [finding('blocking', 'Wrong behavior.')]);
@@ -625,7 +590,7 @@ test('a re-review keeps cited findings at their recorded severity and blocking r
   const root = fixture(t);
   const task = start(root);
   const reviewer = scriptedReviewer(t);
-  const args = { author: 'codex', reviewer: 'ollama' };
+  const args = { author: 'codex' };
   writeFileSync(join(root, 'source.txt'), 'first attempt');
   writeFileSync(join(root, 'other.txt'), 'first\n');
   reviewer.returns('blocked', [
@@ -668,7 +633,7 @@ test('a re-review keeps cited findings at their recorded severity and blocking r
   );
   assert.match(reviewer.prompt(), /"previous": "round1#<number>"/);
   assert.match(
-    readFileSync(join(taskWorkspace(root, 'example'), 'ollama-review-round2.md'), 'utf8'),
+    readFileSync(join(taskWorkspace(root, 'example'), 'claude-review-round2.md'), 'utf8'),
     /1\. blocking \(repeats round1#1\) at other\.txt:1/,
   );
 });
@@ -679,7 +644,7 @@ test('review-status lists the files changed since the last round for a pane brie
   const reviewer = scriptedReviewer(t);
   writeFileSync(join(root, 'source.txt'), 'first attempt');
   reviewer.returns('blocked', [finding('should-fix', 'Something.')]);
-  await runReview(root, task.task, { author: 'codex', reviewer: 'ollama', round: 1 });
+  await runReview(root, task.task, { author: 'codex', round: 1 });
   writeFileSync(join(root, 'source.txt'), 'second attempt');
   const status = JSON.parse(
     execFileSync(
@@ -715,7 +680,7 @@ test('digests count the executable bit and stay out of review state', async (t) 
   const root = fixture(t);
   const task = start(root);
   const reviewer = scriptedReviewer(t);
-  const args = { author: 'codex', reviewer: 'ollama' };
+  const args = { author: 'codex' };
   writeFileSync(join(root, 'run.sh'), 'echo run\n');
   reviewer.returns('blocked', [finding('should-fix', 'Something.')]);
   const first = await runReview(root, task.task, { ...args, round: 1 });
@@ -736,7 +701,7 @@ test('a citation in another form or alongside a deferral keeps its recorded seve
   const root = fixture(t);
   const task = start(root);
   const reviewer = scriptedReviewer(t);
-  const args = { author: 'codex', reviewer: 'ollama' };
+  const args = { author: 'codex' };
   writeFileSync(join(root, 'source.txt'), 'first attempt');
   reviewer.returns('blocked', [finding('blocking', 'Deferred later.'), finding('nit', 'Other.')]);
   await runReview(root, task.task, { ...args, round: 1 });
@@ -767,7 +732,7 @@ test('a renamed file counts as changed under both its names', async (t) => {
   git(root, ['-c', 'user.name=F', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'more']);
   const task = start(root);
   const reviewer = scriptedReviewer(t);
-  const args = { author: 'codex', reviewer: 'ollama' };
+  const args = { author: 'codex' };
   writeFileSync(join(root, 'source.txt'), 'first attempt');
   reviewer.returns('blocked', [finding('should-fix', 'Something.')]);
   await runReview(root, task.task, { ...args, round: 1 });
@@ -784,7 +749,7 @@ test('the binding scope is the task text at round 1, and a first review cannot c
   const root = fixture(t);
   const task = start(root);
   const reviewer = scriptedReviewer(t);
-  const args = { author: 'codex', reviewer: 'ollama' };
+  const args = { author: 'codex' };
   writeFileSync(join(root, 'source.txt'), 'first attempt');
   reviewer.returns('blocked', [{ ...finding('blocking', 'Bad.'), previous: 'round1#1' }]);
   await assert.rejects(
@@ -812,7 +777,7 @@ test('a preceding round recorded before digests falls back to the whole diff', a
   const root = fixture(t);
   const task = start(root);
   const reviewer = scriptedReviewer(t);
-  const args = { author: 'codex', reviewer: 'ollama' };
+  const args = { author: 'codex' };
   writeFileSync(join(root, 'source.txt'), 'first attempt');
   reviewer.returns('blocked', [finding('should-fix', 'Something.')]);
   await runReview(root, task.task, { ...args, round: 1 });
@@ -841,11 +806,11 @@ test('a user-approved deferral of a should-fix finding lets the re-review pass',
   const reviewer = scriptedReviewer(t);
   writeFileSync(join(root, 'source.txt'), 'implementation change');
   reviewer.returns('blocked', [finding('should-fix', 'Missing retry.'), finding('nit', 'Name.')]);
-  const args = { author: 'codex', reviewer: 'ollama' };
+  const args = { author: 'codex' };
   assert.equal((await runReview(root, task.task, { ...args, round: 1 })).verdict, 'blocked');
   const workspace = taskWorkspace(root, basename(task.task, '.md'));
   assert.match(
-    readFileSync(join(workspace, 'ollama-review-round1.md'), 'utf8'),
+    readFileSync(join(workspace, 'claude-review-round1.md'), 'utf8'),
     /\n1\. should-fix at source\.txt:1: Missing retry\. .*\n2\. nit at /,
   );
   defer(root, task.task, [
@@ -887,7 +852,7 @@ test('a user-approved deferral of a should-fix finding lets the re-review pass',
   assert.match(reviewer.prompt(), /DEFERRED FINDINGS[^]*"finding":"round1#1"/);
   assert.equal(await hasReview(loadProject(root), task.task, fingerprint(root)), true);
   assert.match(
-    readFileSync(join(workspace, 'ollama-review-round2.md'), 'utf8'),
+    readFileSync(join(workspace, 'claude-review-round2.md'), 'utf8'),
     /1\. should-fix \(deferred as round1#1\)[^]*## Deferred\n\n- round1#1, should-fix, approved by Andranik: Moved to the retry task\.\n$/,
   );
 });
@@ -898,7 +863,7 @@ test('a deferred blocking finding still blocks unless the user records an overri
   const reviewer = scriptedReviewer(t);
   writeFileSync(join(root, 'source.txt'), 'implementation change');
   reviewer.returns('blocked', [finding('blocking', 'Data loss.')]);
-  const args = { author: 'codex', reviewer: 'ollama' };
+  const args = { author: 'codex' };
   await runReview(root, task.task, { ...args, round: 1 });
   defer(root, task.task, [{ finding: 'round1#1', approvedBy: 'Andranik', reason: 'Later.' }]);
   reviewer.returns('pass', [{ ...finding('blocking', 'Data loss.'), deferral: 'round1#1' }]);
@@ -951,7 +916,7 @@ test('deferrals must name a recorded finding and stay out of personal settings',
   const task = start(root);
   scriptedReviewer(t).returns('blocked', [finding('should-fix', 'Missing retry.')]);
   writeFileSync(join(root, 'source.txt'), 'implementation change');
-  const args = { author: 'codex', reviewer: 'ollama' };
+  const args = { author: 'codex' };
   await runReview(root, task.task, { ...args, round: 1 });
   defer(root, task.task, [{ finding: 'round1#2', approvedBy: 'A', reason: 'r' }]);
   await assert.rejects(
@@ -960,12 +925,12 @@ test('deferrals must name a recorded finding and stay out of personal settings',
   );
 });
 
-for (const harness of ['pi', 'codex', 'claude']) {
+for (const harness of ['codex', 'claude']) {
   test(`${harness}: done requires review plus gate; handoff stales review`, async (t) => {
     const root = fixture(t);
     const task = start(root, harness);
     const key = sessionKey(root, harness, 'pack-test');
-    const reviewer = reviewerChoices[harness]![0]!;
+    const reviewer = harness === 'codex' ? 'claude' : 'codex';
     fakeReviewers(t);
     const content = readFileSync(join(root, task.task), 'utf8');
     const done = content.replace('**Status:** open.', '**Status:** done.');
@@ -1000,21 +965,6 @@ for (const harness of ['pi', 'codex', 'claude']) {
   });
 }
 
-test('explicit Pi Ollama transport disables tools and all discovery', () => {
-  const command = reviewCommand(
-    'ollama',
-    { model: 'example:cloud', transport: 'pi' },
-    '/tmp/output',
-    '/tmp/input.md',
-  );
-  assert.equal(command[0], 'pi');
-  for (const option of ['--no-tools', '--no-extensions', '--no-skills', '--no-context-files']) {
-    assert.ok(command.includes(option));
-  }
-  assert.equal(command.at(-1), '@/tmp/input.md');
-  assert.equal(command[command.indexOf('--model') + 1], 'example:cloud');
-});
-
 test('explicit generated exclusions are disclosed and still stale receipts', (t) => {
   const root = fixture(t, { reviewExclude: ['generated/**'] });
   const created = start(root);
@@ -1033,15 +983,12 @@ test('explicit generated exclusions are disclosed and still stale receipts', (t)
 test('review cannot start with a missing or stale gate receipt', async (t) => {
   const root = fixture(t);
   const task = start(root);
-  await assert.rejects(
-    rawReview(root, task.task, { author: 'codex', reviewer: 'claude', round: 1 }),
-    /gate session/,
-  );
+  await assert.rejects(rawReview(root, task.task, { author: 'codex', round: 1 }), /gate session/);
   const gateSession = sessionKey(root, 'codex', 'gate-required');
   await runGate(root, gateSession);
   writeFileSync(join(root, 'source.txt'), 'changed after gate');
   await assert.rejects(
-    rawReview(root, task.task, { author: 'codex', reviewer: 'claude', round: 1, gateSession }),
+    rawReview(root, task.task, { author: 'codex', round: 1, gateSession }),
     /full session gate/,
   );
 });
@@ -1076,13 +1023,13 @@ test('review context includes unchanged dependencies and required project skills
 
 test('review survives native pre/post hooks', async (t) => {
   fakeReviewers(t);
-  for (const author of ['pi', 'codex', 'claude']) {
+  for (const author of ['codex', 'claude']) {
     const root = fixture(t);
     const task = start(root, author);
     const key = sessionKey(root, author, 'review-test');
     const reviewer = author === 'claude' ? 'codex' : 'claude';
-    const { pluginRoot, quote } = await import('../core/shared/plugin.ts');
-    const command = `node ${quote(pluginRoot + 'bin/halvard.ts')} review ${task.task} --author ${author} --reviewer ${reviewer} --round 1 --gate-session ${key}`;
+    const { pluginRoot, quote } = await import('../src/plugin.ts');
+    const command = `node ${quote(pluginRoot + 'bin/halvard.ts')} review ${task.task} --author ${author} --round 1 --gate-session ${key}`;
     const payload = {
       cwd: root,
       session_id: 'review-test',
@@ -1097,7 +1044,7 @@ test('review survives native pre/post hooks', async (t) => {
     const wrapper = {
       ...payload,
       tool_input: {
-        command: `REVIEW_GATE_SESSION=${key} scripts/review.sh ${task.task} ${author} ${reviewer} 1`,
+        command: `REVIEW_GATE_SESSION=${key} scripts/review.sh ${task.task} ${author} 1`,
       },
     };
     await runGate(root, key);
@@ -1110,13 +1057,13 @@ test('review survives native pre/post hooks', async (t) => {
       undefined,
     );
     assert.equal(
-      (await rawReview(root, task.task, { author, reviewer, round: 1, gateSession: key })).verdict,
+      (await rawReview(root, task.task, { author, round: 1, gateSession: key })).verdict,
       'pass',
     );
     await handle(author, { ...wrapper, hook_event_name: 'PostToolUse' });
     await handle(author, { ...payload, hook_event_name: 'PostToolUse' });
     assert.equal(
-      (await rawReview(root, task.task, { author, reviewer, round: 2, gateSession: key })).verdict,
+      (await rawReview(root, task.task, { author, round: 2, gateSession: key })).verdict,
       'pass',
     );
   }
@@ -1139,8 +1086,8 @@ test('additional rounds require an exact-task exception and retain preceding rep
   await runReview(root, task.task, { ...args, round: 2 });
   const extra = await runReview(root, task.task, { ...args, round: 3 });
   assert.equal(extra.authorization, 'Explicit test user authorization');
-  const { withState } = await import('../core/state.ts');
-  const { reviewKey } = await import('../core/workflow/review.ts');
+  const { withState } = await import('../src/state.ts');
+  const { reviewKey } = await import('../src/workflow/review.ts');
   const state = await withState(root, reviewKey(readTask(loadProject(root), task.task)), (s) => s);
   assert.equal(state.first!.round, 1);
   assert.equal(state.second!.round, 2);

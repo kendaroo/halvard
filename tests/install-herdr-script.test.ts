@@ -18,7 +18,7 @@ import test from 'node:test';
 
 const script = resolve(import.meta.dirname, '../scripts/install-herdr.sh');
 const source = resolve(import.meta.dirname, '../herdr-app');
-// The npm package ships the tests but not herdr-app/ or this installer.
+// A checkout without herdr-app/ skips these tests.
 const skip = existsSync(script) ? false : 'herdr-app/ and its installer are not packaged';
 
 // A Herdr App home and a herdr-app stand-in that logs its arguments; home: false leaves

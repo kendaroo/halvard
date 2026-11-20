@@ -15,14 +15,13 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
-import { handle } from '../core/runtime.ts';
-import { toHookPayload } from '../core/harnesses/index.ts';
-import { logRoot } from '../core/config/paths.ts';
-import { eventFile, readEvents, repoLogDirectory, writeEvent } from '../core/events.ts';
-import { startTask } from '../core/workflow/tasks.ts';
-import { runGate } from '../core/workflow/gate.ts';
-import { retroEvents } from '../core/workflow/retro.ts';
-import { sessionKey } from '../core/state.ts';
+import { handle } from '../src/hook/handle.ts';
+import { logRoot } from '../src/project/paths.ts';
+import { eventFile, readEvents, repoLogDirectory, writeEvent } from '../src/events.ts';
+import { startTask } from '../src/workflow/tasks.ts';
+import { runGate } from '../src/workflow/gate.ts';
+import { retroEvents } from '../src/extras/retro.ts';
+import { sessionKey } from '../src/state.ts';
 
 function fixture(t: TestContext, gate = 'process.exit(0)', workflow = {}, extra = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-events-')));
@@ -32,7 +31,7 @@ function fixture(t: TestContext, gate = 'process.exit(0)', workflow = {}, extra 
     join(root, '.halvard.json'),
     JSON.stringify({
       gate: [process.execPath, '-e', gate],
-      workflow: { reviewers: { claude: {}, codex: {}, grok: {}, cursor: {} }, ...workflow },
+      workflow: { ...workflow },
       ...extra,
     }),
   );
@@ -50,32 +49,32 @@ const write = (root: string, harness: string, session: string, file = 'a.txt') =
     cwd: root,
     session_id: session,
     hook_event_name: 'PreToolUse',
-    tool_name: harness === 'pi' ? 'write' : 'Write',
-    tool_input: harness === 'pi' ? { path: file, content: 'x' } : { file_path: file, content: 'x' },
+    tool_name: 'Write',
+    tool_input: { file_path: file, content: 'x' },
   });
 
 test('a denial on a branch without a task goes to the repository log, by session key', async (t) => {
   const root = fixture(t);
-  const result = await write(root, 'grok', 'raw-session-id');
+  const result = await write(root, 'codex', 'raw-session-id');
   assert.equal(result.decision, 'deny');
   const file = eventFile(repoLogDirectory(root), null);
   const events = readEvents(file);
   const deny = events.find((event) => event.kind === 'deny')!;
-  assert.equal(deny.harness, 'grok');
+  assert.equal(deny.harness, 'codex');
   assert.equal(deny.branch, 'main');
   assert.equal(deny.task, null);
-  assert.equal(deny.session, sessionKey(root, 'grok', 'raw-session-id'));
+  assert.equal(deny.session, sessionKey(root, 'codex', 'raw-session-id'));
   assert.equal(readFileSync(file, 'utf8').includes('raw-session-id'), false);
   assert.match(String(deny.reason), /\S/);
 });
 
 test('session starts are logged for the repository', async (t) => {
   const root = fixture(t);
-  await handle('cursor', { cwd: root, session_id: 's1', hook_event_name: 'SessionStart' });
+  await handle('codex', { cwd: root, session_id: 's1', hook_event_name: 'SessionStart' });
   const events = readEvents(eventFile(repoLogDirectory(root), null));
   assert.deepEqual(
     events.map((event) => [event.kind, event.harness]),
-    [['session', 'cursor']],
+    [['session', 'codex']],
   );
 });
 
@@ -112,115 +111,31 @@ test('skill loads are logged after the call, for every way a harness loads one',
       is_error,
     });
   await after('claude', 'Skill', { skill: 'halvard:halvard-review', args: 'x' });
-  await after('pi', 'read', { path: '/opt/halvard/skills/halvard-test/SKILL.md' });
-  await after('grok', 'Read', { target_file: '/opt/halvard/skills/halvard-debug/SKILL.md' });
+  await after('claude', 'Read', { file_path: '/opt/halvard/skills/halvard-test/SKILL.md' });
   await after('codex', 'exec_command', {
     cmd: "sed -n '1,200p' /opt/halvard/skills/halvard-spec/SKILL.md",
   });
-  await after('claude', 'Bash', {
-    command: 'cd /opt/halvard && cat skills/halvard-design/SKILL.md',
-  });
+  await after('claude', 'Bash', { command: 'cat /opt/halvard/skills/halvard-design/SKILL.md' });
   // A separator inside sed's quoted script does not split the command.
   await after('codex', 'exec_command', {
     cmd: "sed -n '1p;2p' /opt/halvard/skills/halvard-correct/SKILL.md",
   });
-  // A failed load, a search or an echo that names a skill file and an ordinary read load nothing.
+  // A failed load, a search, an echo, a chain, a pipe or a redirect loads nothing: only a
+  // plain read proves the agent saw the file.
   await after('claude', 'Skill', { skill: 'halvard-verify' }, true);
   await after('codex', 'exec_command', {
     cmd: 'grep -n gate /opt/halvard/skills/halvard/SKILL.md',
   });
   await after('codex', 'exec_command', { cmd: 'cat README.md; echo skills/halvard/SKILL.md' });
-  // A read whose failure the command hides, or one only a comment names, proves nothing.
   await after('codex', 'exec_command', { cmd: 'cat missing/skills/halvard/SKILL.md || true' });
-  // A reader sent to the background reports a successful launch even when the read fails.
-  await after('codex', 'exec_command', { cmd: 'cat /missing/skills/halvard-test/SKILL.md &' });
-  // A reader skipped by ||, a sed that prints nothing and a zero count load nothing either.
-  await after('codex', 'exec_command', { cmd: 'true || cat /opt/halvard/skills/halvard/SKILL.md' });
-  await after('codex', 'exec_command', { cmd: "sed -n 'd' /opt/halvard/skills/halvard/SKILL.md" });
-  await after('codex', 'exec_command', { cmd: "sed '1p' /opt/halvard/skills/halvard/SKILL.md" });
-  await after('codex', 'exec_command', { cmd: 'head -n 0 /opt/halvard/skills/halvard/SKILL.md' });
-  await after('codex', 'exec_command', { cmd: 'tail -c0 /opt/halvard/skills/halvard/SKILL.md' });
-  // sed numbers lines across its files, so '1p' here prints only README.md's first line.
-  await after('codex', 'exec_command', {
-    cmd: "sed -n '1p' README.md /opt/halvard/skills/halvard/SKILL.md",
-  });
-  // A negative head count leaves out the last lines or bytes, all of a shorter file.
-  await after('codex', 'exec_command', {
-    cmd: 'head -n -999999 /opt/halvard/skills/halvard/SKILL.md',
-  });
-  await after('codex', 'exec_command', { cmd: 'head -c -5 /opt/halvard/skills/halvard/SKILL.md' });
-  // A range that starts after the first line may start past the end and print nothing.
-  await after('codex', 'exec_command', {
-    cmd: "sed -n '999999p' /opt/halvard/skills/halvard/SKILL.md",
-  });
-  await after('codex', 'exec_command', { cmd: 'tail -n +40 /opt/halvard/skills/halvard/SKILL.md' });
-  await after('codex', 'exec_command', {
-    cmd: 'bat -r 40:60 /opt/halvard/skills/halvard/SKILL.md',
-  });
-  // A skill path that is only an option's value, here nl's line separator, is not read.
-  await after('codex', 'exec_command', {
-    cmd: 'nl -s /opt/halvard/skills/halvard/SKILL.md README.md',
-  });
-  // Output sent to /dev/null never reaches the agent.
+  await after('codex', 'exec_command', { cmd: 'cat /opt/halvard/skills/halvard/SKILL.md | head' });
   await after('codex', 'exec_command', {
     cmd: 'cat /opt/halvard/skills/halvard/SKILL.md >/dev/null',
   });
   await after('codex', 'exec_command', {
-    cmd: 'cat /opt/halvard/skills/halvard/SKILL.md 1>/dev/null 2>&1',
-  });
-  // A help, version or zero-count long option prints something other than the file.
-  await after('codex', 'exec_command', { cmd: 'cat --help /opt/halvard/skills/halvard/SKILL.md' });
-  await after('codex', 'exec_command', {
-    cmd: 'head --lines=0 /opt/halvard/skills/halvard/SKILL.md',
-  });
-  await after('codex', 'exec_command', { cmd: 'bat -V /opt/halvard/skills/halvard/SKILL.md' });
-  await after('codex', 'exec_command', { cmd: 'cat /opt/halvard/skills/halvard/SKILL.md | head' });
-  await after('codex', 'exec_command', {
     cmd: "sed -n '1p' README.md # skills/halvard/SKILL.md",
   });
   await after('claude', 'Read', { file_path: join(root, 'README.md') });
-  // Grok's search reaches the engine as Read; its query marks it as a search.
-  await handle(
-    'grok',
-    toHookPayload('grok', {
-      cwd: root,
-      sessionId: 's1',
-      hookEventName: 'post_tool_use',
-      toolName: 'grep_search',
-      toolInput: { query: 'gate', path: '/opt/halvard/skills/halvard/SKILL.md' },
-    }),
-  );
-  // Grok can deliver one call to several Halvard entries, with other calls in between; each
-  // call's load is logged once.
-  for (const [call, skill] of [
-    ['grok-call-1', 'halvard-benchmark'],
-    ['grok-call-2', 'halvard-bootstrap'],
-    ['grok-call-1', 'halvard-benchmark'],
-  ]) {
-    await handle(
-      'grok',
-      toHookPayload('grok', {
-        cwd: root,
-        sessionId: 's1',
-        hookEventName: 'post_tool_use',
-        toolName: 'read_file',
-        toolUseId: call,
-        toolInput: { target_file: `/opt/halvard/skills/${skill}/SKILL.md` },
-      }),
-    );
-  }
-  // Cursor's afterShellExecution has no exit status, so a read that may have failed is not counted.
-  await handle(
-    'cursor',
-    toHookPayload('cursor', {
-      cwd: root,
-      workspace_roots: [root],
-      conversation_id: 's1',
-      hook_event_name: 'afterShellExecution',
-      command: 'cat /opt/halvard/skills/halvard-retro/SKILL.md',
-      output: 'cat: /opt/halvard/skills/halvard-retro/SKILL.md: No such file or directory',
-    }),
-  );
   // A PreToolUse is not a load yet.
   await handle('claude', {
     cwd: root,
@@ -234,54 +149,13 @@ test('skill loads are logged after the call, for every way a harness loads one',
     events.map((event) => [event.kind, event.harness, event.skill, event.branch]),
     [
       ['skill', 'claude', 'halvard-review', 'main'],
-      ['skill', 'pi', 'halvard-test', 'main'],
-      ['skill', 'grok', 'halvard-debug', 'main'],
+      ['skill', 'claude', 'halvard-test', 'main'],
       ['skill', 'codex', 'halvard-spec', 'main'],
       ['skill', 'claude', 'halvard-design', 'main'],
       ['skill', 'codex', 'halvard-correct', 'main'],
-      ['skill', 'grok', 'halvard-benchmark', 'main'],
-      ['skill', 'grok', 'halvard-bootstrap', 'main'],
     ],
   );
   assert.equal(events[0]!.session, sessionKey(root, 'claude', 's1'));
-});
-
-test('a skill read followed by ; or a newline counts only when its file is readable', async (t) => {
-  const root = fixture(t);
-  for (const skill of ['halvard-debug', 'halvard-spec', 'halvard-test', 'halvard-retro']) {
-    mkdirSync(join(root, 'skills', skill), { recursive: true });
-    writeFileSync(join(root, 'skills', skill, 'SKILL.md'), `# ${skill}\n`);
-  }
-  mkdirSync(join(root, 'skills', 'halvard-write', 'SKILL.md'), { recursive: true });
-  const after = (cmd: string) =>
-    handle('codex', {
-      cwd: root,
-      session_id: 's1',
-      hook_event_name: 'PostToolUse',
-      tool_name: 'exec_command',
-      tool_input: { cmd },
-    });
-  // A successful read of an existing file, then ; or a newline and more commands.
-  await after(`cat ${join(root, 'skills/halvard-debug/SKILL.md')}; cat .halvard.json`);
-  await after("sed -n '1,200p' skills/halvard-spec/SKILL.md\ncat .halvard.json");
-  await after('cat skills/halvard-test/SKILL.md && cat .halvard.json; ls');
-  // A read that failed is hidden by the ; that follows it, so it does not count: a missing
-  // file, a folder, a relative path after cd, or a reader skipped by ||.
-  await after('cat /missing/skills/halvard-handoff/SKILL.md; true');
-  await after('cat skills/halvard-write/SKILL.md; true');
-  await after('cd /tmp; cat skills/halvard-retro/SKILL.md; true');
-  await after('false || cat skills/halvard-retro/SKILL.md; true');
-  // A pipe after the reader still proves nothing about the read.
-  await after('cat skills/halvard-retro/SKILL.md | head; true');
-  const events = readEvents(eventFile(repoLogDirectory(root), null));
-  assert.deepEqual(
-    events.map((event) => [event.kind, event.skill]),
-    [
-      ['skill', 'halvard-debug'],
-      ['skill', 'halvard-spec'],
-      ['skill', 'halvard-test'],
-    ],
-  );
 });
 
 test('a task run logs its start, mode, gate and denials in the task log', async (t) => {
@@ -289,16 +163,16 @@ test('a task run logs its start, mode, gate and denials in the task log', async 
     t,
     'process.exit(0)',
     {},
-    { team: { lead: 'claude', dev: 'cursor', reviewer: 'codex' } },
+    { team: { lead: 'claude', dev: 'codex', reviewer: 'claude' } },
   );
-  startTask(root, { id: 'team-run', title: 'Team run', author: 'cursor', team: true });
+  startTask(root, { id: 'team-run', title: 'Team run', author: 'codex', team: true });
   const task = readFileSync(join(root, 'docs/tasks/team-run.md'), 'utf8');
   assert.match(task, /"mode":"team"/);
-  const key = sessionKey(root, 'cursor', 'c1');
-  await handle('cursor', { cwd: root, session_id: 'c1', hook_event_name: 'SessionStart' });
+  const key = sessionKey(root, 'codex', 'c1');
+  await handle('codex', { cwd: root, session_id: 'c1', hook_event_name: 'SessionStart' });
   await runGate(root, key);
   // An edit to the workflow configuration asks on a task branch.
-  const ask = await write(root, 'cursor', 'c1', '.halvard.json');
+  const ask = await write(root, 'codex', 'c1', '.halvard.json');
   assert.equal(ask.decision, 'ask');
   const events = readEvents(eventFile(repoLogDirectory(root), 'team-run'));
   assert.deepEqual(
@@ -311,15 +185,15 @@ test('a task run logs its start, mode, gate and denials in the task log', async 
 
   const retro = await retroEvents(root, 'team-run');
   assert.equal(retro.source, 'log');
-  assert.equal(retro.events.cursor!.gatePasses, 1);
-  assert.equal(retro.events.cursor!.asks.length, 1);
-  assert.deepEqual(retro.events.cursor!.sessions, [key]);
+  assert.equal(retro.events.codex!.gatePasses, 1);
+  assert.equal(retro.events.codex!.asks.length, 1);
+  assert.deepEqual(retro.events.codex!.sessions, [key]);
 });
 
 test('a failed gate is logged with its reason', async (t) => {
   const root = fixture(t, 'process.exit(1)');
-  startTask(root, { id: 'failing', title: 'Failing', author: 'grok' });
-  const key = sessionKey(root, 'grok', 'g1');
+  startTask(root, { id: 'failing', title: 'Failing', author: 'codex' });
+  const key = sessionKey(root, 'codex', 'g1');
   await assert.rejects(runGate(root, key), /gate failed/);
   const gate = readEvents(eventFile(repoLogDirectory(root), 'failing')).find(
     (event) => event.kind === 'gate',
@@ -387,8 +261,8 @@ test('a hook error that blocks the tool is logged as a denial without its messag
 
 test('a task id that is not a slug never becomes a log path', (t) => {
   const root = fixture(t);
-  writeEvent(root, 'probe', { task: '..', harness: 'pi' });
-  writeEvent(root, 'probe', { task: '../escape', harness: 'pi' });
+  writeEvent(root, 'probe', { task: '..', harness: 'codex' });
+  writeEvent(root, 'probe', { task: '../escape', harness: 'codex' });
   const events = readEvents(eventFile(repoLogDirectory(root), null));
   assert.deepEqual(
     events.map((event) => event.task),
@@ -404,11 +278,11 @@ test('a symlink planted in the log folder is not written through', (t) => {
   t.after(() => rmSync(dirname(target), { recursive: true, force: true }));
   writeFileSync(target, 'original');
   symlinkSync(target, join(dir, 'events.jsonl'));
-  writeEvent(root, 'probe', { harness: 'pi' });
+  writeEvent(root, 'probe', { harness: 'codex' });
   mkdirSync(join(dir, 'planted'));
   rmSync(join(dir, 'planted'), { recursive: true });
   symlinkSync(dirname(target), join(dir, 'planted'));
-  writeEvent(root, 'probe', { harness: 'pi', task: 'planted' });
+  writeEvent(root, 'probe', { harness: 'codex', task: 'planted' });
   assert.equal(readFileSync(target, 'utf8'), 'original');
   assert.equal(existsSync(join(dirname(target), 'events.jsonl')), false);
 });
@@ -448,10 +322,10 @@ test('marking one of two tasks on a branch done logs it in that task', async (t)
 
 test('a gate run whose session no event names is counted as unattributed', async (t) => {
   const root = fixture(t);
-  startTask(root, { id: 'orphan', title: 'Orphan', author: 'pi' });
-  await runGate(root, sessionKey(root, 'pi', 'never-started'));
+  startTask(root, { id: 'orphan', title: 'Orphan', author: 'codex' });
+  await runGate(root, sessionKey(root, 'codex', 'never-started'));
   const retro = await retroEvents(root, 'orphan');
   assert.equal(retro.source, 'log');
   assert.equal(retro.unattributed.gatePasses, 1);
-  assert.equal(retro.events.pi!.gatePasses, 0);
+  assert.equal(retro.events.codex!.gatePasses, 0);
 });

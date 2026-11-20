@@ -4,7 +4,7 @@ A stack record holds a team's decisions for one kind of repository: the architec
 
 ## Where records live
 
-Records are plain Markdown, one directory per stack, in a Git checkout. This repository keeps its records in `stacks/`, which `npm pack` does not ship, so the installed plugin carries no stack opinions. Point the workflow at the checkout with the `stacks` workflow setting, usually in personal configuration:
+Records are plain Markdown, one directory per stack, in a Git checkout. This repository keeps its records in `stacks/`; the engine and skills name no stack. Point the workflow at the checkout with the `stacks` workflow setting, usually in personal configuration:
 
 ```json
 { "stacks": "~/projects/halvard/stacks" }
@@ -34,7 +34,7 @@ A heading that does not apply says `None.`, except Concerns, which lists at leas
 
 ## What belongs in a record
 
-A line belongs in a record only if two good engineers could disagree on it. "Handlers return `Result<T>` instead of throwing" belongs; "handle errors" does not. Bootstrap writes idiomatic code guidance from its own knowledge and the record supplies the choices it must follow, so a record stays near a page. A record never names a harness, hook, agent or plugin, because the skills it produces must load the same way in Claude Code, Codex and Pi.
+A line belongs in a record only if two good engineers could disagree on it. "Handlers return `Result<T>` instead of throwing" belongs; "handle errors" does not. Bootstrap writes idiomatic code guidance from its own knowledge and the record supplies the choices it must follow, so a record stays near a page. A record never names a harness, hook, agent or plugin, because the skills it produces must load the same way in Claude Code and Codex.
 
 ## What bootstrap writes
 

@@ -1,17 +1,16 @@
-import type { ProjectConfig } from '../core/types.ts';
+import type { ProjectConfig } from '../src/types.ts';
 import './environment.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { loadProject, git } from '../core/project.ts';
-import { flowConfig } from '../core/config/workflow.ts';
-import { startTask, resumeTask } from '../core/workflow/tasks.ts';
-import { proposeSetup, applySetup } from '../core/setup/setup.ts';
-import { personalInstallPlan } from '../core/install/personal.ts';
-import { fingerprint } from '../core/state.ts';
-import { handle } from '../core/runtime.ts';
+import { loadProject, git } from '../src/project/project.ts';
+import { flowConfig } from '../src/project/config.ts';
+import { startTask, resumeTask } from '../src/workflow/tasks.ts';
+import { proposeSetup, applySetup } from '../src/setup/setup.ts';
+import { fingerprint } from '../src/state.ts';
+import { handle } from '../src/hook/handle.ts';
 import { fixture, start } from './review-fixture.ts';
 
 test('task creation starts from the configured base and dirty trees remain untouched', (t) => {
@@ -26,11 +25,14 @@ test('task creation starts from the configured base and dirty trees remain untou
   assert.match(resumed.content, /Acceptance criteria/);
   const before = fingerprint(root);
   assert.throws(
-    () => startTask(root, { id: 'second', title: 'Second', author: 'pi' }),
+    () => startTask(root, { id: 'second', title: 'Second', author: 'claude' }),
     /existing changes/,
   );
   assert.equal(fingerprint(root), before);
-  assert.throws(() => startTask(root, { id: '../escape', title: 'Escape', author: 'pi' }), /slug/);
+  assert.throws(
+    () => startTask(root, { id: '../escape', title: 'Escape', author: 'claude' }),
+    /slug/,
+  );
 });
 
 test('setup detects mixed applications, preserves conventions, and stale proposals cannot apply', (t) => {
@@ -99,8 +101,8 @@ test('personal defaults are overridden per project and invalid reviewer settings
   assert.equal(config.taskDirectory, 'tasks');
   assert.equal(config.reviewers.claude!.model, 'personal-model');
   assert.equal(Object.hasOwn(config, 'shellApproval'), false);
-  assert.throws(() => flowConfig({ reviewers: { ollama: {} } }), /explicit model/);
-  assert.throws(() => flowConfig({ reviewers: { claude: { command: 'evil' } } }), /settings/);
+  assert.throws(() => flowConfig({ reviewers: { ollama: {} } }), /reviewer/);
+  assert.throws(() => flowConfig({ reviewers: { claude: { command: 'evil' } } }), /reviewer/);
   assert.throws(() => flowConfig({ taskDirectory: '../outside' }), /relative/);
   assert.throws(() => flowConfig(JSON.parse('{"constructor":false}') as unknown), /unknown/);
   assert.throws(
@@ -109,7 +111,7 @@ test('personal defaults are overridden per project and invalid reviewer settings
   );
 });
 
-test('setup proposals keep personal defaults out of the repo and personal read commands apply to every repo', async (t) => {
+test('setup proposals keep personal defaults out of the repo; old readCommands are ignored', (t) => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-personal-')));
   const previous = process.env.HALVARD_HOME;
   t.after(() => {
@@ -130,75 +132,16 @@ test('setup proposals keep personal defaults out of the repo and personal read c
   assert.equal(proposal.config.workflow.featurePrefix, undefined);
   assert.equal(proposal.config.workflow.baseBranch, 'main');
   assert.equal(loadProject(root).config.workflow.featurePrefix, 'personal/');
-  git(root, ['switch', '-q', '-c', 'feature/read']);
-  const bash = (command: string) =>
-    handle('claude', {
-      cwd: root,
-      session_id: 'personal-read',
-      hook_event_name: 'PreToolUse',
-      tool_name: 'Bash',
-      tool_input: { command },
-      permission_mode: 'plan',
-    });
-  assert.equal((await bash('graphify query "who calls handle"')).decision, undefined);
-  assert.equal((await bash('graphify query --write out "x"')).decision, 'deny');
-  assert.equal((await bash('graphify build')).decision, 'deny');
-  // graphify queries are built-in reads, so they need no personal entry.
-  writeFileSync(join(home, 'personal.json'), '{}');
-  assert.equal(loadProject(root).config.readCommands.length, 0);
-  for (const command of [
-    'graphify query "who calls handle"',
-    'graphify query "who calls handle" --budget 1500 --dfs',
-    'graphify explain "handle"',
-    'graphify path "handle" "startupContext"',
-    'graphify affected "handle"',
-    'graphify affected "handle" --depth 2',
-  ]) {
-    assert.equal((await bash(command)).decision, undefined, command);
-  }
-  for (const command of [
-    'graphify update .',
-    'graphify build',
-    'graphify hook',
-    'graphify query "handle" --unknown',
-    'graphify query "handle" --graph /etc/passwd',
-    'graphify query "handle" --budget abc',
-    'graphify query x && rm y',
-    'graphify query "handle" --budget 0',
-    'graphify query "handle" --budget -1',
-    'graphify query "handle" --budget 1.5',
-    'graphify query "handle" --budget',
-    'graphify query "handle" --budget=1500',
-    'graphify affected "handle" --depth 0',
-    'graphify affected "handle" --depth nope',
-    'graphify query',
-    'graphify explain "handle" "extra"',
-    'graphify path "handle"',
-    'graphify path "handle" "startupContext" "extra"',
-  ]) {
-    assert.equal((await bash(command)).decision, 'deny', command);
-  }
-  const entry = {
-    prefix: ['herdr', 'agent', 'read'],
-    options: { '--lines': 'positiveInteger' },
-    positionals: { min: 1, max: 1 },
-  };
-  writeFileSync(join(home, 'personal.json'), JSON.stringify({ readCommands: [entry] }));
+  // A repository written for the older guard still loads.
   const project = JSON.parse(readFileSync(join(root, '.halvard.json'), 'utf8')) as ProjectConfig;
-  project.readCommands = [['inspect', '--list']];
-  writeFileSync(join(root, '.halvard.json'), JSON.stringify(project));
-  assert.deepEqual(loadProject(root).config.readCommands, [['inspect', '--list'], entry]);
-  assert.equal((await bash('herdr agent read X --lines 400')).decision, undefined);
-  assert.equal((await bash('inspect --list X')).decision, undefined);
-  assert.equal((await bash('herdr agent read X --lines=400')).decision, 'deny');
-  for (const readCommands of ['graphify', [[]], [['graphify', '']]]) {
-    writeFileSync(join(home, 'personal.json'), JSON.stringify({ readCommands }));
-    assert.throws(() => loadProject(root), /read command|readCommands/);
-  }
-  mkdirSync(join(home, 'halvard'));
   writeFileSync(
-    join(home, 'halvard/personal.json'),
-    JSON.stringify({ readCommands: [['graphify', 'query']] }),
+    join(root, '.halvard.json'),
+    JSON.stringify({
+      ...project,
+      readCommands: [['inspect']],
+      readOnlyTools: ['x'],
+      protectedPaths: [],
+    }),
   );
-  assert.doesNotThrow(() => personalInstallPlan(home, join(home, 'halvard')));
+  assert.doesNotThrow(() => loadProject(root));
 });

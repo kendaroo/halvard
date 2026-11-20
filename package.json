@@ -1,74 +1,22 @@
 {
   "name": "halvard",
   "version": "0.0.1",
-  "description": "Personal development assistant with workflow guards for Pi, Claude Code, Codex, Grok and Cursor",
+  "private": true,
+  "description": "Personal development assistant with workflow guards for Claude Code and Codex",
   "type": "module",
   "license": "MIT",
   "engines": {
     "node": ">=22.18"
   },
-  "keywords": [
-    "pi-package"
-  ],
   "bin": {
     "halvard": "./bin/halvard.ts"
   },
-  "files": [
-    "adapters",
-    "bin",
-    "core",
-    "scripts/install.sh",
-    "scripts/uninstall.sh",
-    "scripts/verify-hosts.ts",
-    "scripts/verify-install.ts",
-    "tests",
-    "hooks",
-    "skills",
-    "examples",
-    ".claude-plugin",
-    ".codex-plugin",
-    ".grok-plugin",
-    "README.md",
-    "LICENSE",
-    "third-party",
-    "UPSTREAM.md",
-    "docs/architecture.md",
-    "docs/flow.md",
-    "docs/install.md",
-    "docs/usage.md",
-    "docs/configuration.md",
-    "docs/factory.md",
-    "docs/stacks.md",
-    "docs/troubleshooting.md",
-    "CONTRIBUTING.md",
-    "CHANGELOG.md"
-  ],
   "scripts": {
     "typecheck": "tsc",
     "test": "npm run typecheck && node --test tests/*.test.ts",
     "verify-install": "node scripts/verify-install.ts",
     "format": "prettier --write \"**/*.ts\"",
     "format:check": "prettier --check \"**/*.ts\""
-  },
-  "pi": {
-    "extensions": [
-      "./adapters/pi.ts"
-    ],
-    "skills": [
-      "./skills"
-    ]
-  },
-  "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*",
-    "@earendil-works/pi-tui": "*"
-  },
-  "peerDependenciesMeta": {
-    "@earendil-works/pi-coding-agent": {
-      "optional": true
-    },
-    "@earendil-works/pi-tui": {
-      "optional": true
-    }
   },
   "devDependencies": {
     "@types/node": "22.20.5",

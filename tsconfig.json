@@ -15,8 +15,7 @@
     ]
   },
   "include": [
-    "core/**/*.ts",
-    "adapters/**/*.ts",
+    "src/**/*.ts",
     "bin/**/*.ts",
     "scripts/**/*.ts",
     "tests/**/*.ts"
