@@ -206,6 +206,8 @@ export interface ReviewRecord extends ReviewVerdict {
   round: number;
   // Digest of each reviewed path, for the next round's files-changed-since list.
   files?: Record<string, string>;
+  // Short hashes of each line of each reviewed file, for the next round's changed lines.
+  lines?: Record<string, string[]>;
   // The task's Out of scope, Assumptions and Decisions as they stood at round 1.
   scope?: string;
   deferrals?: (ReviewDeferral & Pick<ReviewFinding, 'severity' | 'location' | 'problem'>)[];

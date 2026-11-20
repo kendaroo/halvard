@@ -318,7 +318,7 @@ export async function build(ctx: Context, job: Job, brief: string) {
         if (round >= 2 || pass >= ctx.maxFixPasses)
           throw new Parked(`review round ${round} by ${record.reviewer} is blocked`);
         const summary = join(started.workspace, `${record.reviewer}-review-round${round}.md`);
-        note = `This is fix pass ${pass + 1}. The independent review blocked the change. Fix every blocking and should-fix finding, record the fixes in the task notes, and rerun the gate:\n\n${readFileSync(summary, 'utf8')}`;
+        note = `This is fix pass ${pass + 1}. The independent review blocked the change. Fix every blocking finding with the narrowest change, record the fixes in the task notes, and rerun the gate:\n\n${readFileSync(summary, 'utf8')}`;
         continue;
       }
       // task-done checks the plan as the task file holds it, nested under its section.

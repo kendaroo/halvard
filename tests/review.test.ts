@@ -34,6 +34,7 @@ import {
   reviewKey,
   reviewDigests,
   changedSince,
+  changedLines,
 } from '../src/workflow/review.ts';
 import { fingerprint, sessionKey, withState } from '../src/state.ts';
 import { handle } from '../src/hook/handle.ts';
@@ -591,13 +592,78 @@ test('a re-review sees the files changed since the preceding round and new issue
     finding('should-fix', 'Name the constant.'),
   ]);
   const second = await runReview(root, task.task, { ...args, round: 2 });
-  assert.match(reviewer.prompt(), /FILES CHANGED SINCE ROUND 1 \["source\.txt"\]/);
+  assert.match(reviewer.prompt(), /CHANGED LINES SINCE ROUND 1[^\n]*\{"source\.txt":\[\[1,1\]\]\}/);
   assert.equal(second.verdict, 'pass');
   assert.deepEqual(
     second.findings.map((f) => [f.severity, f.problem]),
     [
       ['nit', 'Follow-up: Old code is fragile.'],
       ['nit', 'Follow-up: Name the constant.'],
+    ],
+  );
+});
+
+test('changed lines are the lines a round added; a change without one counts in full', () => {
+  const lines = (text: string) => text.split('\n');
+  assert.deepEqual(
+    {
+      ...changedLines(
+        { 'a.ts': lines('one\ntwo\nthree'), 'mode.sh': lines('run') },
+        {
+          'a.ts': lines('one\nnew\nnewer\nthree\nlast'),
+          'mode.sh': lines('run'),
+          'b.ts': lines('x'),
+        },
+        ['a.ts', 'b.ts', 'gone.ts', 'mode.sh'],
+      ),
+    },
+    {
+      'a.ts': [
+        [2, 3],
+        [5, 5],
+      ],
+      'b.ts': null,
+      'mode.sh': null,
+    },
+  );
+  assert.deepEqual({ ...changedLines(null, { 'a.ts': lines('x') }, ['a.ts']) }, { 'a.ts': null });
+});
+
+test('a first round with only should-fix findings passes', async (t) => {
+  const root = fixture(t);
+  const task = start(root);
+  const reviewer = scriptedReviewer(t);
+  const args = { author: 'codex' };
+  writeFileSync(join(root, 'source.txt'), 'implementation change');
+  // A should-fix finding alone is recorded but does not block.
+  reviewer.returns('blocked', [finding('should-fix', 'Unclear name.')]);
+  assert.equal((await runReview(root, task.task, { ...args, round: 1 })).verdict, 'pass');
+});
+
+test('a re-review blocks a new finding on a fixed line but not elsewhere in the same file', async (t) => {
+  const root = fixture(t);
+  const task = start(root);
+  const reviewer = scriptedReviewer(t);
+  const args = { author: 'codex' };
+  const body = (changed: string) =>
+    Array.from({ length: 40 }, (_, i) => (i === 29 ? changed : `line ${i + 1}`)).join('\n');
+  writeFileSync(join(root, 'source.txt'), body('first attempt'));
+  reviewer.returns('blocked', [{ ...finding('blocking', 'Wrong.'), location: 'source.txt:30' }]);
+  await runReview(root, task.task, { ...args, round: 1 });
+  writeFileSync(join(root, 'source.txt'), body('fixed attempt'));
+  reviewer.returns('blocked', [
+    { ...finding('blocking', 'Old edge case.'), location: 'source.txt:3' },
+    { ...finding('blocking', 'The fix breaks parsing.'), location: 'source.txt:33' },
+  ]);
+  const second = await runReview(root, task.task, { ...args, round: 2 });
+  assert.match(reviewer.prompt(), /\{"source\.txt":\[\[30,30\]\]\}/);
+  assert.match(reviewer.prompt(), /A previous finding is resolved when the scenario/);
+  assert.equal(second.verdict, 'blocked');
+  assert.deepEqual(
+    second.findings.map((f) => [f.severity, f.location]),
+    [
+      ['nit', 'source.txt:3'],
+      ['blocking', 'source.txt:33'],
     ],
   );
 });
@@ -710,7 +776,7 @@ test('digests count the executable bit and stay out of review state', async (t) 
   ]);
   const second = await runReview(root, task.task, { ...args, round: 2 });
   assert.equal(second.findings[0]!.severity, 'blocking');
-  assert.match(reviewer.prompt(), /FILES CHANGED SINCE ROUND 1 \["run\.sh"\]/);
+  assert.match(reviewer.prompt(), /CHANGED LINES SINCE ROUND 1[^\n]*\{"run\.sh":null\}/);
 });
 
 test('a citation in another form or alongside a deferral keeps its recorded severity', async (t) => {
@@ -758,7 +824,7 @@ test('a renamed file counts as changed under both its names', async (t) => {
   ]);
   const second = await runReview(root, task.task, { ...args, round: 2 });
   assert.equal(second.findings[0]!.severity, 'blocking');
-  assert.match(reviewer.prompt(), /"new-name\.txt","old-name\.txt"/);
+  assert.match(reviewer.prompt(), /"new-name\.txt":null,"old-name\.txt":null/);
 });
 
 test('the binding scope is the task text at round 1, and a first review cannot cite', async (t) => {
@@ -810,54 +876,58 @@ test('a preceding round recorded before digests falls back to the whole diff', a
     { ...finding('blocking', 'Old code is fragile.'), location: 'unchanged.txt:1' },
   ]);
   const second = await runReview(root, task.task, { ...args, round: 2 });
-  assert.match(reviewer.prompt(), /FILES CHANGED SINCE ROUND 1 are unknown/);
+  assert.match(reviewer.prompt(), /CHANGED LINES SINCE ROUND 1 are unknown/);
   assert.match(reviewer.prompt(), /DIFF from /);
   assert.equal(second.verdict, 'blocked');
   assert.equal(second.findings[0]!.severity, 'blocking');
 });
 
-test('a user-approved deferral of a should-fix finding lets the re-review pass', async (t) => {
+test('a should-fix finding alone passes, and its user-approved deferral is recorded', async (t) => {
   const root = fixture(t);
   const task = start(root);
   const reviewer = scriptedReviewer(t);
   writeFileSync(join(root, 'source.txt'), 'implementation change');
-  reviewer.returns('blocked', [finding('should-fix', 'Missing retry.'), finding('nit', 'Name.')]);
+  reviewer.returns('blocked', [
+    finding('blocking', 'Crash.'),
+    finding('should-fix', 'Missing retry.'),
+    finding('nit', 'Name.'),
+  ]);
   const args = { author: 'codex' };
   assert.equal((await runReview(root, task.task, { ...args, round: 1 })).verdict, 'blocked');
   const workspace = taskWorkspace(root, basename(task.task, '.md'));
   assert.match(
     readFileSync(join(workspace, 'claude-review-round1.md'), 'utf8'),
-    /\n1\. should-fix at source\.txt:1: Missing retry\. .*\n2\. nit at /,
+    /\n2\. should-fix at source\.txt:1: Missing retry\. .*\n3\. nit at /,
   );
   defer(root, task.task, [
-    { finding: 'round1#1', approvedBy: 'Andranik', reason: 'Moved to the retry task.' },
+    { finding: 'round1#2', approvedBy: 'Andranik', reason: 'Moved to the retry task.' },
   ]);
   // A should-fix deferral cannot excuse a blocking finding or cover two findings.
-  reviewer.returns('pass', [{ ...finding('blocking', 'Unrelated crash.'), deferral: 'round1#1' }]);
+  reviewer.returns('pass', [{ ...finding('blocking', 'Unrelated crash.'), deferral: 'round1#2' }]);
   await assert.rejects(
     runReview(root, task.task, { ...args, round: 2 }),
-    /cites deferral round1#1 at another severity/,
+    /cites deferral round1#2 at another severity/,
   );
-  reviewer.returns('pass', [{ ...finding('should-fix', 'Unrelated leak.'), deferral: 'round1#1' }]);
+  reviewer.returns('pass', [{ ...finding('should-fix', 'Unrelated leak.'), deferral: 'round1#2' }]);
   await assert.rejects(
     runReview(root, task.task, { ...args, round: 2 }),
-    /cites deferral round1#1 but is not the deferred finding/,
+    /cites deferral round1#2 but is not the deferred finding/,
   );
   reviewer.returns('pass', [
-    { ...finding('should-fix', 'Missing retry.'), deferral: 'round1#1' },
-    { ...finding('should-fix', 'Missing retry.'), deferral: 'round1#1' },
+    { ...finding('should-fix', 'Missing retry.'), deferral: 'round1#2' },
+    { ...finding('should-fix', 'Missing retry.'), deferral: 'round1#2' },
   ]);
   await assert.rejects(
     runReview(root, task.task, { ...args, round: 2 }),
     /cites one deferral for more than one finding/,
   );
   assert.equal(await hasReview(loadProject(root), task.task, fingerprint(root)), false);
-  reviewer.returns('pass', [{ ...finding('should-fix', 'Missing retry.'), deferral: 'round1#1' }]);
+  reviewer.returns('pass', [{ ...finding('should-fix', 'Missing retry.'), deferral: 'round1#2' }]);
   const second = await runReview(root, task.task, { ...args, round: 2 });
   assert.equal(second.verdict, 'pass');
   assert.deepEqual(second.deferrals, [
     {
-      finding: 'round1#1',
+      finding: 'round1#2',
       approvedBy: 'Andranik',
       reason: 'Moved to the retry task.',
       severity: 'should-fix',
@@ -865,11 +935,11 @@ test('a user-approved deferral of a should-fix finding lets the re-review pass',
       problem: 'Missing retry.',
     },
   ]);
-  assert.match(reviewer.prompt(), /DEFERRED FINDINGS[^]*"finding":"round1#1"/);
+  assert.match(reviewer.prompt(), /DEFERRED FINDINGS[^]*"finding":"round1#2"/);
   assert.equal(await hasReview(loadProject(root), task.task, fingerprint(root)), true);
   assert.match(
     readFileSync(join(workspace, 'claude-review-round2.md'), 'utf8'),
-    /1\. should-fix \(deferred as round1#1\)[^]*## Deferred\n\n- round1#1, should-fix, approved by Andranik: Moved to the retry task\.\n$/,
+    /1\. should-fix \(deferred as round1#2\)[^]*## Deferred\n\n- round1#2, should-fix, approved by Andranik: Moved to the retry task\.\n$/,
   );
 });
 
@@ -1086,7 +1156,8 @@ test('review survives native pre/post hooks', async (t) => {
 });
 
 test('additional rounds require an exact-task exception and retain preceding reports', async (t) => {
-  fakeReviewers(t);
+  const log = fakeReviewers(t);
+  const input = () => (JSON.parse(readFileSync(log, 'utf8')) as { input: string }).input;
   const root = fixture(t);
   const task = start(root);
   const args = { author: 'codex', reviewer: 'claude' };
@@ -1100,8 +1171,11 @@ test('additional rounds require an exact-task exception and retain preceding rep
   await assert.rejects(runReview(root, task.task, { ...args, round: 3 }), /preceding review/);
   await runReview(root, task.task, { ...args, round: 1 });
   await runReview(root, task.task, { ...args, round: 2 });
+  assert.doesNotMatch(input(), /EARLIER ROUNDS' FINDINGS/);
   const extra = await runReview(root, task.task, { ...args, round: 3 });
   assert.equal(extra.authorization, 'Explicit test user authorization');
+  // Round 3 also sees round 1's findings, so it cannot reverse a fix round 1 asked for.
+  assert.match(input(), /EARLIER ROUNDS' FINDINGS[^\n]*\[\{"round":1,"findings":\[\]\}\]/);
   const { withState } = await import('../src/state.ts');
   const { reviewKey } = await import('../src/workflow/review.ts');
   const state = await withState(root, reviewKey(readTask(loadProject(root), task.task)), (s) => s);
