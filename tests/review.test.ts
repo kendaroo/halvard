@@ -174,7 +174,17 @@ test('when the other harness does not answer, a fresh session of the author revi
     }),
     /not the author/,
   );
-  const result = await runReview(root, task.task, { author: 'claude', round: 1 });
+  // A headless review names no reviewer but the other harness, which older instructions passed.
+  await assert.rejects(
+    rawReview(root, task.task, { author: 'claude', reviewer: 'claude', round: 1, gateSession }),
+    /leave out --reviewer/,
+  );
+  const result = await rawReview(root, task.task, {
+    author: 'claude',
+    reviewer: 'codex',
+    round: 1,
+    gateSession,
+  });
   assert.equal(result.verdict, 'pass');
   assert.equal(result.transport, 'self-fallback');
   const { name, args } = JSON.parse(readFileSync(log, 'utf8')) as { name: string; args: string[] };

@@ -493,7 +493,13 @@ export async function runReview(
   const task = readTask(project, path);
   const { root, config } = project;
   if (!isHarness(author)) throw new Error('author must be claude or codex');
-  if (pane ? !isHarness(reviewer) || reviewer === author : reviewer !== undefined) {
+  // A headless review may still name the other harness, as earlier versions required; it
+  // changes nothing. Any other name would claim a reviewer the review does not use.
+  if (
+    pane
+      ? !isHarness(reviewer) || reviewer === author
+      : reviewer !== undefined && reviewer !== otherHarness(author)
+  ) {
     throw new Error(
       pane
         ? 'a pane review names the reviewer pane harness, which is not the author'
