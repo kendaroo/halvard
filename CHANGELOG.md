@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The journal does less guarding of rare setups: ingest no longer checks the vault for entries whose names differ only in case, and `journal-commit` pushes only to `origin`.
 - `journal-ingest` lists hidden notes under `skipped` instead of dropping them silently, and `--adopt-retros` copies retro entries whose heading has no repository id.
 
 ## 0.0.1
