@@ -32,11 +32,20 @@ const commandSpecs: Record<string, { count: number; options?: string[]; required
   'history-clean': { count: 1, options: ['confirm'], required: ['confirm'] },
   'retro-events': { count: 1 },
   'journal-init': { count: 0, options: ['adopt'] },
-  'journal-ingest': { count: 1 },
+  'journal-ingest': { count: 1, options: ['adopt-retros'] },
   'journal-commit': { count: 1 },
 };
 
-const booleans = new Set(['fix', 'small', 'team', 'snapshot', 'stopped-reviewer', 'pane', 'adopt']);
+const booleans = new Set([
+  'fix',
+  'small',
+  'team',
+  'snapshot',
+  'stopped-reviewer',
+  'pane',
+  'adopt',
+  'adopt-retros',
+]);
 
 export function options(args: string[], allowed: string[] = []) {
   const positional: string[] = [];
