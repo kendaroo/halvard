@@ -477,7 +477,7 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
                 : undefined));
         // The note is a reminder; reading task files or logs must not fail the tool call.
         try {
-          const milestone = journalMilestone(project, harness, named);
+          const milestone = journalMilestone(project, harness, named, payload.outcome_unknown);
           if (milestone) notes.push(milestone);
         } catch {}
       }

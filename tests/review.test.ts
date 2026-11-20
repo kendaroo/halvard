@@ -32,6 +32,8 @@ import {
   hasReview,
   reviewCommand,
   reviewKey,
+  reviewDigests,
+  changedSince,
 } from '../core/workflow/review.ts';
 import { fingerprint, sessionKey, withState } from '../core/state.ts';
 import { handle } from '../core/runtime.ts';
@@ -692,6 +694,72 @@ test('review-status lists the files changed since the last round for a pane brie
   assert.deepEqual(status.changedSinceLastRound, ['source.txt']);
 });
 
+test('digests read unusual paths and a folder replaced by a file', (t) => {
+  const root = fixture(t);
+  mkdirSync(join(root, 'tools'));
+  writeFileSync(join(root, 'tools/run.sh'), 'echo run\n');
+  git(root, ['add', '.']);
+  git(root, ['-c', 'user.name=F', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'more']);
+  const task = start(root);
+  writeFileSync(join(root, '__proto__'), 'odd name\n');
+  fs.rmSync(join(root, 'tools'), { recursive: true });
+  writeFileSync(join(root, 'tools'), 'now a file\n');
+  const project = loadProject(root);
+  const digests = reviewDigests(project, readTask(project, task.task));
+  assert.ok(Object.hasOwn(digests, '__proto__'));
+  assert.equal(digests['tools/run.sh'], 'deleted');
+  assert.deepEqual(changedSince({ ...digests }, digests), []);
+});
+
+test('digests count the executable bit and stay out of review state', async (t) => {
+  const root = fixture(t);
+  const task = start(root);
+  const reviewer = scriptedReviewer(t);
+  const args = { author: 'codex', reviewer: 'ollama' };
+  writeFileSync(join(root, 'run.sh'), 'echo run\n');
+  reviewer.returns('blocked', [finding('should-fix', 'Something.')]);
+  const first = await runReview(root, task.task, { ...args, round: 1 });
+  const key = reviewKey(readTask(loadProject(root), task.task));
+  const stored = await withState(root, key, (state) => state.first!);
+  assert.equal('files' in stored, false);
+  assert.ok(JSON.parse(readFileSync(first.report, 'utf8')).files['run.sh']);
+  chmodSync(join(root, 'run.sh'), 0o755);
+  reviewer.returns('blocked', [
+    { ...finding('blocking', 'Runs as a script now.'), location: 'run.sh:1' },
+  ]);
+  const second = await runReview(root, task.task, { ...args, round: 2 });
+  assert.equal(second.findings[0]!.severity, 'blocking');
+  assert.match(reviewer.prompt(), /FILES CHANGED SINCE ROUND 1 \["run\.sh"\]/);
+});
+
+test('a citation in another form or alongside a deferral keeps its recorded severity', async (t) => {
+  const root = fixture(t);
+  const task = start(root);
+  const reviewer = scriptedReviewer(t);
+  const args = { author: 'codex', reviewer: 'ollama' };
+  writeFileSync(join(root, 'source.txt'), 'first attempt');
+  reviewer.returns('blocked', [finding('blocking', 'Deferred later.'), finding('nit', 'Other.')]);
+  await runReview(root, task.task, { ...args, round: 1 });
+  defer(root, task.task, [
+    { finding: 'round1#1', approvedBy: 'Andranik', reason: 'Later.', override: true },
+  ]);
+  writeFileSync(join(root, 'source.txt'), 'second attempt');
+  reviewer.returns('blocked', [
+    { ...finding('nit', 'Other.'), previous: 'round1#2' },
+    { ...finding('nit', 'Other.'), previous: 'round01#02' },
+  ]);
+  await assert.rejects(
+    runReview(root, task.task, { ...args, round: 2 }),
+    /cites round1#2 for more than one finding/,
+  );
+  reviewer.returns('pass', [
+    { ...finding('blocking', 'Deferred later.'), deferral: 'round1#1', previous: 'round1#1' },
+  ]);
+  const second = await runReview(root, task.task, { ...args, round: 2 });
+  assert.equal(second.verdict, 'pass');
+  assert.equal(second.findings[0]!.severity, 'blocking');
+});
+
 test('a renamed file counts as changed under both its names', async (t) => {
   const root = fixture(t);
   writeFileSync(join(root, 'old-name.txt'), 'content\n');
@@ -750,10 +818,12 @@ test('a preceding round recorded before digests falls back to the whole diff', a
   await runReview(root, task.task, { ...args, round: 1 });
   // Strip what a round recorded by an earlier Halvard would lack.
   const key = reviewKey(readTask(loadProject(root), task.task));
-  await withState(root, key, (state) => {
-    delete state.first!.files;
+  const report = await withState(root, key, (state) => {
     delete state.first!.scope;
+    return state.first!.report!;
   });
+  const { files: _files, ...legacy } = JSON.parse(readFileSync(report, 'utf8'));
+  writeFileSync(report, JSON.stringify(legacy));
   writeFileSync(join(root, 'source.txt'), 'second attempt');
   reviewer.returns('blocked', [
     { ...finding('blocking', 'Old code is fragile.'), location: 'unchanged.txt:1' },

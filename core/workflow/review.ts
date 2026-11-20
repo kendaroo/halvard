@@ -145,10 +145,17 @@ function reviewedPaths(project: Project, task: Task) {
 // nothing is written to the repository, which a factory mounts read-only. A submodule is
 // its checked-out commit plus its status, so edits inside it count.
 export function reviewDigests(project: Project, task: Task) {
-  const digests: Record<string, string> = {};
+  // No prototype, so a path named __proto__ is an ordinary key.
+  const digests: Record<string, string> = Object.create(null);
   for (const file of reviewedPaths(project, task)) {
     const path = resolve(project.root, file);
-    const info = lstatSync(path, { throwIfNoEntry: false });
+    let info;
+    try {
+      info = lstatSync(path);
+    } catch (err) {
+      // A deleted file whose folder became a file reads as ENOTDIR.
+      if (!['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err;
+    }
     if (!info) {
       digests[file] = 'deleted';
     } else if (info.isSymbolicLink()) {
@@ -159,16 +166,29 @@ export function reviewDigests(project: Project, task: Task) {
       digests[file] =
         `submodule:${createHash('sha256').update(`${head}\0${status}`).digest('hex')}`;
     } else {
-      digests[file] = createHash('sha256').update(readFileSync(path)).digest('hex');
+      // The executable bit is part of a file's content as Git and the gate see it.
+      const hash = createHash('sha256').update(readFileSync(path)).digest('hex');
+      digests[file] = info.mode & 0o111 ? `exec:${hash}` : hash;
     }
   }
   return digests;
 }
 
+// A round's digests, from its report; null for a round recorded before Halvard kept them.
+export function recordedDigests(record: ReviewRecord): Record<string, string> | null {
+  if (!record.report || !lstatSync(record.report, { throwIfNoEntry: false })?.isFile()) {
+    return null;
+  }
+  const report = JSON.parse(readFileSync(record.report, 'utf8')) as ReviewRecord;
+  return report.files ?? null;
+}
+
 // The paths whose content differs between two rounds' digests, added and removed ones included.
 export function changedSince(before: Record<string, string>, after: Record<string, string>) {
+  const value = (digests: Record<string, string>, file: string) =>
+    Object.hasOwn(digests, file) ? digests[file] : undefined;
   return [...new Set([...Object.keys(before), ...Object.keys(after)])]
-    .filter((file) => before[file] !== after[file])
+    .filter((file) => value(before, file) !== value(after, file))
     .sort();
 }
 
@@ -201,11 +221,15 @@ export function settleRereview(
           `review finding cites ${finding.previous}, which round ${preceding.round} did not record`,
         );
       }
-      if (cited.has(finding.previous)) {
-        throw new Error(`review cites ${finding.previous} for more than one finding`);
+      // round01#01 and round1#1 name the same finding.
+      const id = `round${Number(match[1])}#${Number(match[2])}`;
+      if (cited.has(id)) {
+        throw new Error(`review cites ${id} for more than one finding`);
       }
-      cited.add(finding.previous);
-      // A repeated finding never grows past the severity it was recorded at.
+      cited.add(id);
+      // A deferred finding keeps the severity its deferral recorded; any other repeated
+      // finding never grows past the severity it was recorded at.
+      if (finding.deferral !== undefined) return finding;
       return SEVERITY[finding.severity] > SEVERITY[earlier.severity]
         ? { ...finding, severity: earlier.severity }
         : finding;
@@ -545,7 +569,8 @@ export async function runReview(
     state.pass = null;
     return { previous: preceding, deferrals };
   });
-  const changed = previous?.files ? changedSince(previous.files, digests) : null;
+  const recorded = previous && recordedDigests(previous);
+  const changed = recorded ? changedSince(recorded, digests) : null;
   // Round 1 fixes the binding scope; a round recorded before scopes were kept uses today's.
   const scope = previous?.scope ?? scopeSections(task.content);
   const prompt =
@@ -644,12 +669,15 @@ export async function runReview(
       { mode: 0o600, flag: 'wx' },
     );
     renameSync(summary, join(workspace, `${reviewer}-review-round${round}.md`));
+    // The digests stay in the report, so a large review never pushes the state file past
+    // its size limit; the next round reads them back from there.
+    const { files: _files, ...kept } = record;
     await withState(root, key, (state) => {
       if (state.running?.id !== run) throw new Error('review state changed');
       if (round > 2) {
-        state.extraReviews = [...(state.extraReviews ?? []), { ...record, report }];
+        state.extraReviews = [...(state.extraReviews ?? []), { ...kept, report }];
       } else {
-        state[round === 1 ? 'first' : 'second'] = { ...record, report };
+        state[round === 1 ? 'first' : 'second'] = { ...kept, report };
       }
       state.pass = verdict.verdict === 'pass' ? { tree: before, base: task.metadata.base } : null;
     });

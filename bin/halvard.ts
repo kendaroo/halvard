@@ -264,7 +264,7 @@ try {
       case 'review-status': {
         const { loadProject } = await import('../core/project.ts');
         const { readTask } = await import('../core/workflow/tasks.ts');
-        const { changedSince, reviewDigests, reviewKey } =
+        const { changedSince, recordedDigests, reviewDigests, reviewKey } =
           await import('../core/workflow/review.ts');
         const { withState } = await import('../core/state.ts');
         const project = loadProject(process.cwd());
@@ -281,11 +281,14 @@ try {
         const latest = [status.first, status.second, ...status.extraReviews]
           .filter((record) => record !== null)
           .sort((a, b) => b.round - a.round)[0];
+        const recorded = latest ? recordedDigests(latest) : null;
         print({
           ...status,
-          changedSinceLastRound: latest?.files
-            ? changedSince(latest.files, reviewDigests(project, task))
+          changedSinceLastRound: recorded
+            ? changedSince(recorded, reviewDigests(project, task))
             : null,
+          // The scope a pane re-reviewer must hold the task to, as it stood at round 1.
+          bindingScope: latest?.scope ?? null,
         });
         break;
       }

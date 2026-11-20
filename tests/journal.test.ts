@@ -19,6 +19,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { handle } from '../core/runtime.ts';
+import { toHookPayload } from '../core/harnesses/index.ts';
 import { journalSettings } from '../core/config/journal.ts';
 import { personalSettings } from '../core/config/workflow.ts';
 import { dataRoot, personalRoot, retroLogRoot, workspaceRoot } from '../core/config/paths.ts';
@@ -530,6 +531,45 @@ test('a review command reminds about the task it names, whatever its session', a
     },
   });
   assert.match(wrapped.context ?? '', /task third reached a passing review/);
+});
+
+test('a Cursor shell result with no exit status counts only a pass it just recorded', async (t) => {
+  const root = repo(t);
+  personal(t, { vault: join(temp(t, 'journal-vault-'), 'brain') });
+  startTask(root, { id: 'cart', title: 'Cart', author: 'claude' });
+  const runner = `node ${quote(resolve(pluginRoot, 'bin/halvard.ts'))}`;
+  const cursor = (command: string) =>
+    handle(
+      'cursor',
+      toHookPayload('cursor', {
+        cwd: root,
+        workspace_roots: [root],
+        conversation_id: 'c1',
+        hook_event_name: 'afterShellExecution',
+        command,
+        output: '',
+      }),
+    );
+  const log = join(repoLogDirectory(root), 'cart', 'events.jsonl');
+  const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  mkdirSync(dirname(log), { recursive: true });
+  // An hour-old pass, then a gate that failed just now and a review that left no record.
+  writeFileSync(
+    log,
+    [
+      { at: hourAgo, kind: 'gate', task: 'cart', passed: true },
+      { at: hourAgo, kind: 'review', task: 'cart', verdict: 'pass' },
+    ]
+      .map((event) => JSON.stringify(event))
+      .join('\n') + '\n',
+  );
+  writeEvent(root, 'gate', { task: 'cart', passed: false, branch: 'feature/cart' });
+  assert.equal((await cursor(`${runner} gate somekey`)).context, undefined);
+  const review = `${runner} review docs/tasks/cart.md --author claude --reviewer codex --round 1 --gate-session k`;
+  assert.equal((await cursor(review)).context, undefined);
+  // A pass recorded by this very command counts.
+  writeEvent(root, 'review', { task: 'cart', verdict: 'pass', branch: 'feature/cart' });
+  assert.match((await cursor(review)).context ?? '', /task cart reached a passing review/);
 });
 
 test('the guard runs the journal commands on a protected branch but not in read-only runs', async (t) => {

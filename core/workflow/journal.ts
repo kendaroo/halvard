@@ -691,7 +691,16 @@ const MILESTONES = ['gate', 'review', 'done'] as const;
 // Milestones the task reached that the agent was not yet told to journal. Each is claimed
 // once per start of the task by creating a file in the task's run-log folder, which agents
 // cannot write; only a successful claim produces a reminder.
-export function journalMilestone(project: Project, harness: string, named?: string) {
+// A call whose outcome is unknown, such as a Cursor shell command, proves a gate or review
+// pass only while that pass is the latest result of its kind and was just recorded.
+const RECENT = 2 * 60 * 1000;
+
+export function journalMilestone(
+  project: Project,
+  harness: string,
+  named?: string,
+  unknownOutcome = false,
+) {
   const { journal } = personalConfig();
   // While Halvard's data is in the earlier layout nothing is logged, and a claim folder
   // would land inside the earlier workspace.
@@ -705,10 +714,21 @@ export function journalMilestone(project: Project, harness: string, named?: stri
   const content = readFileSync(path, 'utf8');
   const reached = new Set<string>();
   const logs = existingLogDirectory(project.root);
+  const latest: Record<string, Record<string, unknown>> = {};
   for (const event of logs ? readEvents(eventFile(logs, task)) : []) {
     const fields = event as unknown as Record<string, unknown>;
-    if (event.kind === 'gate' && fields.passed === true) reached.add('gate');
-    if (event.kind === 'review' && fields.verdict === 'pass') reached.add('review');
+    const passed =
+      (event.kind === 'gate' && fields.passed === true) ||
+      (event.kind === 'review' && fields.verdict === 'pass');
+    if (event.kind === 'gate' || event.kind === 'review')
+      latest[event.kind] = { ...fields, passed };
+    if (passed && !unknownOutcome) reached.add(event.kind);
+  }
+  if (unknownOutcome) {
+    for (const [kind, fields] of Object.entries(latest)) {
+      const at = Date.parse(String(fields.at));
+      if (fields.passed && Date.now() - at <= RECENT) reached.add(kind);
+    }
   }
   // Done is the task's own status line after the call, not a done line quoted further down.
   const prefix = completionStatus('').trimEnd();
