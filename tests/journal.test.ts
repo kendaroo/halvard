@@ -403,7 +403,8 @@ test('journal-commit commits only the journal and pushes only with push set', (t
   assert.match(git(remote, ['log', '--oneline', '--all']), /local/);
   // Another machine pushes first; this one rebases onto it before pushing.
   const other = join(dir, 'other');
-  git(dir, ['clone', '-q', remote, other]);
+  // The vault branch follows the machine's init.defaultBranch, not the remote's HEAD.
+  git(dir, ['clone', '-q', '-b', retry.branch!, remote, other]);
   writeFileSync(join(other, 'personal/wiki/elsewhere.md'), 'from the other machine\n');
   git(other, ['add', '.']);
   git(other, ['commit', '-qm', 'other machine']);
