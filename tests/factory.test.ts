@@ -130,6 +130,17 @@ test('factory settings have defaults and refuse unknown or out-of-range values',
     maxFixPasses: 2,
     draft: true,
   });
+  // An earlier factory block still loads; its old keys change nothing.
+  assert.deepEqual(
+    factoryConfig({
+      author: 'codex',
+      reviewers: ['claude'],
+      budgetUsd: 5,
+      monthlyUsd: 50,
+      riskPaths: ['package.json'],
+    }),
+    { ...factoryConfig({}), author: 'codex' },
+  );
   for (const [input, error] of [
     [{ parallel: 4 }, /parallel must be 1 to 3/],
     [{ parallel: 0 }, /parallel must be 1 to 3/],

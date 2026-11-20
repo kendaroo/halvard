@@ -37,16 +37,18 @@ test('a team has three roles over two harnesses, and the dev never reviews', () 
     reviewer: 'claude',
     monitor: { watch: true, nudge: true, approve: 'reads-edits-gate' },
   });
+  // A saved team from an older version still loads; its investigator is ignored.
+  assert.equal(
+    'investigator' in
+      teamConfig({ lead: 'claude', dev: 'codex', reviewer: 'claude', investigator: null }),
+    false,
+  );
   // The lead may develop too, while the other harness reviews.
   assert.equal(teamConfig({ lead: 'codex', dev: 'codex', reviewer: 'claude' }).dev, 'codex');
   for (const [team, message] of [
     [{ lead: 'claude', dev: 'codex', reviewer: 'codex' }, /reviewer must not be the dev/],
     [{ lead: 'claude', dev: 'codex', reviewer: 'pi' }, /team reviewer must be/],
     [{ lead: 'claude', dev: 'codex' }, /team reviewer must be/],
-    [
-      { lead: 'claude', dev: 'codex', reviewer: 'claude', investigator: 'claude' },
-      /unknown team option: investigator/,
-    ],
     [{ lead: 'claude', dev: 'codex', reviewer: 'claude', size: 3 }, /unknown team option: size/],
     [
       { lead: 'claude', dev: 'codex', reviewer: 'claude', monitor: 'on' },

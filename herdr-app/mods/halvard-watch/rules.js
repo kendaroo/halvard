@@ -14,7 +14,8 @@ const APPROVALS = ["reads-edits-gate", "none"];
 // harnesses one of them fills two roles; only the dev and its reviewer must differ.
 export function validTeam(team) {
   if (!isObject(team)) return null;
-  if (Object.keys(team).some((key) => !ROLES.includes(key))) return null;
+  // investigator came from older versions and is ignored, as Halvard ignores it.
+  if (Object.keys(team).some((key) => !ROLES.includes(key) && key !== "investigator")) return null;
   if (![team.lead, team.dev, team.reviewer].every(isHarness)) return null;
   if (team.reviewer === team.dev) return null;
   if (team.monitor !== undefined) {

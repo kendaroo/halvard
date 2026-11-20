@@ -152,28 +152,27 @@ export function flowConfig(input: unknown = {}): FlowConfig {
       throw new Error('invalid task review deferral');
     }
   }
-  // Keyed by the harness that reviews; only a model can be set.
+  // Keyed by the harness that reviews; only a model can be set. Other harnesses and fields
+  // come from older versions and are ignored, so existing repositories keep loading.
   if (!value.reviewers || typeof value.reviewers !== 'object' || Array.isArray(value.reviewers)) {
     throw new Error('reviewers must be an object');
   }
+  const reviewers: FlowConfig['reviewers'] = {};
   for (const [name, settings] of Object.entries(value.reviewers)) {
-    if (
-      !isHarness(name) ||
-      !settings ||
-      typeof settings !== 'object' ||
-      Array.isArray(settings) ||
-      Object.keys(settings).some((field) => field !== 'model') ||
-      (settings.model !== undefined &&
-        (typeof settings.model !== 'string' ||
-          !settings.model ||
-          settings.model.startsWith('-') ||
-          /[\r\n\0]/.test(settings.model)))
-    ) {
-      throw new Error(
-        `invalid reviewer ${name}; reviewers are claude or codex with an optional model`,
-      );
+    if (!isHarness(name)) continue;
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+      throw new Error(`invalid reviewer ${name}; reviewer settings must be an object`);
     }
+    const { model } = settings;
+    if (
+      model !== undefined &&
+      (typeof model !== 'string' || !model || model.startsWith('-') || /[\r\n\0]/.test(model))
+    ) {
+      throw new Error(`invalid reviewer ${name} model`);
+    }
+    reviewers[name] = model === undefined ? {} : { model };
   }
+  value.reviewers = reviewers;
   return value;
 }
 
@@ -217,7 +216,10 @@ export function teamConfig(input: unknown): TeamConfig {
   }
   const value = input as Record<string, unknown>;
   for (const key of Object.keys(value)) {
-    if (![...ROLES, 'monitor'].includes(key)) throw new Error(`unknown team option: ${key}`);
+    // investigator came from older versions; it is accepted and ignored.
+    if (![...ROLES, 'monitor', 'investigator'].includes(key)) {
+      throw new Error(`unknown team option: ${key}`);
+    }
   }
   for (const role of ROLES) {
     if (!isHarness(value[role])) throw new Error(`team ${role} must be ${HARNESSES.join(' or ')}`);
@@ -273,13 +275,33 @@ const seconds = (value: unknown, name: string) => {
   return value as number;
 };
 
+// Keys of the earlier factory, accepted and ignored so existing repositories keep loading.
+const OLD_FACTORY_KEYS = [
+  'reviewers',
+  'auth',
+  'harnessArgs',
+  'budgetUsd',
+  'riskPaths',
+  'monthlyUsd',
+  'pollSeconds',
+  'tests',
+  'concurrency',
+  'container',
+  'holdout',
+  'autoMerge',
+  'retro',
+  'retryPolicy',
+];
+
 export function factoryConfig(input: unknown): FactoryConfig {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new Error('factory must be an object');
   }
   const keys = ['backlog', 'author', 'setup', 'parallel', 'timeouts', 'maxFixPasses', 'draft'];
   for (const key of Object.keys(input)) {
-    if (!keys.includes(key)) throw new Error(`unknown factory option: ${key}`);
+    if (!keys.includes(key) && !OLD_FACTORY_KEYS.includes(key)) {
+      throw new Error(`unknown factory option: ${key}`);
+    }
   }
   const {
     backlog = 'backlog',

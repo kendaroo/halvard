@@ -214,13 +214,19 @@ test('a re-review keeps the reviewer of the preceding round', async (t) => {
   );
 });
 
-test('reviewer settings allow only a model, and a project setting replaces a personal one', (t) => {
-  for (const reviewers of [
-    { ollama: { model: 'm' } },
-    { claude: { reviewer: 'codex' } },
-    { claude: { command: 'evil' } },
-    { codex: { transport: 'pi' } },
-  ]) {
+test('reviewer settings keep only a model, and a project setting replaces a personal one', (t) => {
+  // Older configurations load: other harnesses and fields are dropped, never acted on.
+  assert.deepEqual(
+    flowConfig({
+      reviewers: {
+        ollama: { model: 'm', transport: 'pi' },
+        claude: { reviewer: 'codex', command: 'evil' },
+        codex: { model: 'x', transport: 'pi' },
+      },
+    }).reviewers,
+    { claude: {}, codex: { model: 'x' } },
+  );
+  for (const reviewers of [{ claude: { model: '-o' } }, { codex: 'fast' }, { claude: null }]) {
     assert.throws(() => flowConfig({ reviewers }), /reviewer/);
   }
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-personal-')));

@@ -101,8 +101,7 @@ test('personal defaults are overridden per project and invalid reviewer settings
   assert.equal(config.taskDirectory, 'tasks');
   assert.equal(config.reviewers.claude!.model, 'personal-model');
   assert.equal(Object.hasOwn(config, 'shellApproval'), false);
-  assert.throws(() => flowConfig({ reviewers: { ollama: {} } }), /reviewer/);
-  assert.throws(() => flowConfig({ reviewers: { claude: { command: 'evil' } } }), /reviewer/);
+  assert.throws(() => flowConfig({ reviewers: { claude: { model: '-x' } } }), /reviewer/);
   assert.throws(() => flowConfig({ taskDirectory: '../outside' }), /relative/);
   assert.throws(() => flowConfig(JSON.parse('{"constructor":false}') as unknown), /unknown/);
   assert.throws(
