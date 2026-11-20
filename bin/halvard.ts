@@ -36,7 +36,7 @@ const help = `halvard commands (<harness> is claude or codex):
   retro-events <task-id>           Print a task's workspace files and workflow events
   journal-init [--adopt]           Create or clone the journal vault set in personal.json;
                                     --adopt uses an existing Git repository as the vault
-  journal-ingest <task-id|task-file>  Copy a task's notes, team files, run log and retros into the vault
+  journal-ingest <task-id|task-file> [--adopt-retros]  Copy a task's notes, team files, run log and retros into the vault
   journal-commit <message>         Commit the vault, and push it when journal.push is true
   team show                        Print this repository's Herdr team
   team set --lead <harness> --dev <harness> --reviewer <harness>
@@ -98,7 +98,8 @@ try {
         const { commitVault, ingestTask, initVault } = await import('../src/extras/journal.ts');
         if (command === 'journal-init') {
           print(initVault(undefined, process.cwd(), Boolean(flags.adopt)));
-        } else if (command === 'journal-ingest') print(ingestTask(process.cwd(), positional[0]!));
+        } else if (command === 'journal-ingest')
+          print(ingestTask(process.cwd(), positional[0]!, Boolean(flags['adopt-retros'])));
         else print(commitVault(positional[0]!, process.cwd()));
         break;
       }

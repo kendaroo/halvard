@@ -273,6 +273,9 @@ test('ingest copies notes, team files, run log and retro entries, never deleting
   await runGate(root, sessionKey(root, 'claude', 's1'));
   mkdirSync(join(root, 'docs/tickets/cart'), { recursive: true });
   writeFileSync(join(root, 'docs/tickets/cart/01-plan.md'), 'plan v1\n');
+  // A hidden note is listed, not copied; Finder's folder data is neither.
+  writeFileSync(join(root, 'docs/tickets/cart/.draft.md'), 'draft\n');
+  writeFileSync(join(root, 'docs/tickets/cart/.DS_Store'), 'finder\n');
   writeFileSync(join(root, 'docs/tickets/cart-qa.md'), 'qa notes\n');
   // Another task whose id starts with this one is not this task's notes.
   writeFileSync(join(root, 'docs/tickets/cartography.md'), 'other task\n');
@@ -338,8 +341,14 @@ test('ingest copies notes, team files, run log and retro entries, never deleting
   assert.deepEqual(
     first.skipped.filter((line) => line.startsWith('retro-logs/')),
     [
-      `retro-logs/claude-retro-log.md: 1 entries naming shop and cart without a repository id; end each heading with "| id: ${repositoryIdentity(root)}" if it is this repository's`,
+      `retro-logs/claude-retro-log.md: 1 entries naming shop and cart without a repository id; if they are this repository's, rerun with --adopt-retros or end each heading with "| id: ${repositoryIdentity(root)}"`,
     ],
+  );
+  assert.ok(first.skipped.includes('docs/tickets/cart/.draft.md (hidden)'));
+  assert.equal(existsSync(join(dest, '.draft.md')), false);
+  assert.equal(
+    first.skipped.some((line) => line.includes('.DS_Store')),
+    false,
   );
   assert.match(readFileSync(join(dest, 'halvard/retro/codex.md'), 'utf8'), /from codex/);
   // The repository is named by a digest, never by its folder or remote.
@@ -353,6 +362,18 @@ test('ingest copies notes, team files, run log and retro entries, never deleting
   assert.ok(second.unchanged.includes('docs/tasks/cart.md'));
   assert.equal(readFileSync(join(dest, '01-plan.md'), 'utf8'), 'plan v2\n');
   assert.equal(readFileSync(join(dest, 'cart-qa.md'), 'utf8'), 'qa notes\n');
+
+  // The user can claim entries without an id. Another task's entry, or one with another
+  // repository's id, stays out.
+  const adopted = ingestTask(root, 'cart', true);
+  const claimed = readFileSync(join(dest, 'halvard/retro/claude.md'), 'utf8');
+  assert.match(claimed, /gate-flake/);
+  assert.match(claimed, /no repository id/);
+  assert.doesNotMatch(claimed, /near match|another checkout/);
+  assert.equal(
+    adopted.skipped.some((line) => line.startsWith('retro-logs/')),
+    false,
+  );
 });
 
 test('with the task directory as source, the task file is copied once', (t) => {

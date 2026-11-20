@@ -319,6 +319,9 @@ export function initVault(config = journalConfig(), cwd?: string, adopt = false)
   return { vault, cloned, created };
 }
 
+// Hidden files that are never notes: Finder's folder data and the workspace's owner marker.
+const NOT_NOTES = new Set(['.DS_Store', '.repo']);
+
 // Reads sources only as single-linked regular files whose real path stays under their
 // configured root, noting what it skips.
 class Sources {
@@ -343,8 +346,13 @@ class Sources {
       const info = lstatSync(folder, { throwIfNoEntry: false });
       if (!info?.isDirectory() || !inside(base, realpathSync(folder))) return;
       for (const name of readdirSync(folder).sort()) {
-        if (name.startsWith('.')) continue;
         const path = join(folder, name);
+        // A hidden file or folder may be a draft or tool data; it is listed, never copied,
+        // so the vault holds nothing the user did not mean to keep.
+        if (name.startsWith('.')) {
+          if (!NOT_NOTES.has(name)) this.skipped.push(`${label}/${prefix}${name} (hidden)`);
+          continue;
+        }
         if (lstatSync(path).isDirectory()) walk(path, `${prefix}${name}/`);
         else if (keep(name)) {
           const data = this.file(root, path, `${label}/${prefix}${name}`);
@@ -374,8 +382,14 @@ const headingWords = (line: string) =>
 // dated or not. An entry matches on the repository identity and task in its heading. Two
 // checkouts can share a folder name, so an entry without an identity is only counted: one
 // in the retro skill's form that names the repository and task, or an older heading where
-// each is one of its words exactly once.
-export function retroEntries(text: string, repo: string, task: string, identity: string) {
+// each is one of its words exactly once. With adopt, those count as this repository's.
+export function retroEntries(
+  text: string,
+  repo: string,
+  task: string,
+  identity: string,
+  adopt = false,
+) {
   const out: string[] = [];
   let unattributed = 0;
   let keep = false;
@@ -389,8 +403,8 @@ export function retroEntries(text: string, repo: string, task: string, identity:
         const named = fields
           ? fields[1] === repo && fields[2] === task
           : repo !== task && once(repo) && once(task);
-        if (named) unattributed++;
-        keep = false;
+        keep = named && adopt;
+        if (named && !adopt) unattributed++;
       }
     }
     if (keep) out.push(line);
@@ -473,7 +487,7 @@ function ingestTarget(project: Project, target: string) {
   return { task, file: files[0] ?? null };
 }
 
-export function ingestTask(cwd: string, target: string) {
+export function ingestTask(cwd: string, target: string, adoptRetros = false) {
   const config = journalConfig();
   const project = loadProject(cwd);
   const { task, file: taskPath } = ingestTarget(project, target);
@@ -581,11 +595,11 @@ export function ingestTask(cwd: string, target: string) {
     for (const name of readdirSync(dir).filter((name) => name.endsWith('-retro-log.md'))) {
       const text = sources.file(dir, join(dir, name), `retro-logs/${name}`);
       if (!text) continue;
-      const found = retroEntries(text.toString('utf8'), repo, task, identity);
+      const found = retroEntries(text.toString('utf8'), repo, task, identity, adoptRetros);
       if (found.text) retros.set(name, [...(retros.get(name) ?? []), found.text]);
       if (found.unattributed) {
         sources.skipped.push(
-          `retro-logs/${name}: ${found.unattributed} entries naming ${repo} and ${task} without a repository id; end each heading with "| id: ${identity}" if it is this repository's`,
+          `retro-logs/${name}: ${found.unattributed} entries naming ${repo} and ${task} without a repository id; if they are this repository's, rerun with --adopt-retros or end each heading with "| id: ${identity}"`,
         );
       }
     }
