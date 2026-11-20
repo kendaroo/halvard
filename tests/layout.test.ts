@@ -257,7 +257,7 @@ test('a shell redirect into Halvard data stops for approval', (t) => {
   assert.equal(shellKind(`echo x > ${target}`, [], root, root), 'opaque');
   assert.equal(
     shellKind(`echo x > ${join(process.env.HALVARD_WORKSPACE!, 'claude-a.md')}`, [], root, root),
-    'mutation',
+    'write',
   );
 });
 
@@ -353,7 +353,7 @@ test('a factory worktree under the factory folder stays writable as project file
     tool_input: { command: '*** Begin Patch\n*** Add File: a.ts\n+x\n*** End Patch' },
   });
   assert.notEqual(patch.decision, 'deny', patch.reason);
-  assert.equal(shellKind(`echo x > ${join(root, 'a.ts')}`, [], root, root), 'mutation');
+  assert.equal(shellKind(`echo x > ${join(root, 'a.ts')}`, [], root, root), 'write');
 });
 
 test('a relative shell redirect into Halvard data stops for approval', (t) => {

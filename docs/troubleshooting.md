@@ -22,7 +22,7 @@ Register the package either per user or per project in each harness, not both. I
 
 ## A command is denied on main or in plan mode
 
-Protected branches and plan mode allow only reads. Start a feature or fix branch, or exit plan mode. For a read that is still denied, use literal paths, known read options and globs with a directory prefix. `node -e`, Python snippets and unknown wrappers count as code execution even when the snippet only reads. For your own read-only tools, add a narrow `readCommands` rule ([configuration](configuration.md#read-commands)).
+Plan mode allows only reads, and a protected branch denies edits and commands that certainly write while asking before other commands that are not reads. Start a feature or fix branch, or exit plan mode. For a read that is still denied, use literal paths, known read options and globs with a directory prefix. `node -e`, Python snippets and unknown wrappers count as code execution even when the snippet only reads. For your own read-only tools, add a narrow `readCommands` rule ([configuration](configuration.md#read-commands)).
 
 ## Approval does not take
 

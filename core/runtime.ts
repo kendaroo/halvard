@@ -479,11 +479,14 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
   }
 
   return withState(root, key, async (state) => {
+    // Other runner commands write task files, configuration or Halvard's data.
     let kind =
       runner ??
-      (action.kind === 'shell'
-        ? shellKind(action.command, config.readCommands, root, action.cwd)
-        : action.kind);
+      (call && !gate && !review
+        ? 'write'
+        : action.kind === 'shell'
+          ? shellKind(action.command, config.readCommands, root, action.cwd)
+          : action.kind);
     // Checkout also accepts file paths. Only existing local branch names are a
     // safe branch exemption; otherwise it could restore files on main.
     if (kind === 'branch' && action.kind === 'shell') {
@@ -498,7 +501,7 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
             ['show-ref', '--verify', '--quiet', `refs/heads/${segment[2]}`],
             { cwd: segment === written ? dir : root, timeout: 10000 },
           );
-          if (ref.status !== 0) kind = 'mutation';
+          if (ref.status !== 0) kind = 'write';
         }
       }
     }
@@ -537,6 +540,7 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
       readonly: readonlyMode(payload),
       read,
       opaque: kind === 'opaque',
+      writes: kind === 'write' || kind === 'files',
       review,
       gate,
       gateConfigured: Boolean(config.gate),
@@ -617,7 +621,15 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
               ? 'This command commits, merges, pushes or publishes. Review the exact command before approving.'
               : shipping
                 ? `${UNCERTAIN_SHIPPING}\n${shipping.why} Review the exact command before approving.`
-                : undefined;
+                : // The policy let a non-write through on a protected branch: it runs only when approved.
+                  branch &&
+                    config.protectedBranches.includes(branch) &&
+                    kind !== 'branch' &&
+                    !read &&
+                    !review &&
+                    !gate
+                  ? `This is not a known read, and ${branch} is protected. Review the exact command before approving; edits still need a feature or fix branch. To trust a test or query command as a read, list it in readCommands.`
+                  : undefined;
     if (!reason) {
       if (done && event === 'PreToolUse') {
         // A branch can hold several tasks; the edit names the one marked done.

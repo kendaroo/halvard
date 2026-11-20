@@ -19,7 +19,7 @@ for (const harness of ['pi', 'claude', 'codex']) {
     assert.equal(
       (await call(root, harness, 'PreToolUse', 'Bash', { command: 'python3 -c "print(1)"' }))
         .decision,
-      'deny',
+      'ask',
     );
     assert.equal(
       (await call(root, harness, 'PreToolUse', 'Bash', { command: 'git checkout -b feature/new' }))
@@ -407,7 +407,8 @@ test('MCP tools pass to host permissions and readOnlyTools patterns are reads', 
     undefined,
   );
   assert.equal((await call(root, 'claude', 'PreToolUse', 'custom_lookup', {})).decision, undefined);
-  assert.equal((await call(root, 'claude', 'PreToolUse', 'custom_write', {})).decision, 'deny');
+  // An unknown tool is not a proven read: it asks on a protected branch.
+  assert.equal((await call(root, 'claude', 'PreToolUse', 'custom_write', {})).decision, 'ask');
 });
 
 test('scripts handed to an interpreter by the gate are protected', async (t) => {

@@ -51,6 +51,7 @@ const READ_TOOLS = new Set([
   'clock__sleep',
   'clock.sleep',
   'view_image',
+  'LSP',
   'ExitPlanMode',
   'EnterPlanMode',
   'TodoWrite',

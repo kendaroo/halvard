@@ -5,7 +5,8 @@ import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { projectHoldsData, protectedRoots, workspaceRoot } from '../config/paths.ts';
 import { inside, outsideProject, physicalPath } from '../project.ts';
 
-export type ShellKind = 'read' | 'outside' | 'branch' | 'opaque' | 'mutation';
+// A write changes project files for certain; a mutation is any other command not proven a read.
+export type ShellKind = 'read' | 'outside' | 'branch' | 'opaque' | 'write' | 'mutation';
 
 // Redirections that discard output or merge stderr cannot write project files.
 const DISCARD = /^(?:[12]?>\/dev\/null|2>&1)(?=[\s;|&]|$)/;
@@ -679,6 +680,147 @@ const GIT_READS = new Set([
   'check-ignore',
 ]);
 
+// GitHub CLI subcommands that only query. gh reads the repository's Git configuration, so
+// like git they count as reads only inside the project.
+const GH_READS: Record<string, string[]> = {
+  pr: ['view', 'list', 'diff', 'checks', 'status'],
+  issue: ['view', 'list', 'status'],
+  repo: ['view'],
+  run: ['list', 'view'],
+  release: ['list', 'view'],
+  workflow: ['list', 'view'],
+  label: ['list'],
+  search: ['repos', 'issues', 'prs', 'commits', 'code'],
+  auth: ['status'],
+};
+
+const DOCKER_READS = new Set(['logs', 'inspect', 'ps', 'images']);
+
+const XARGS_TARGETS = new Set([
+  'cat',
+  'nl',
+  'head',
+  'tail',
+  'wc',
+  'ls',
+  'stat',
+  'grep',
+  'basename',
+  'dirname',
+]);
+
+// tree -o writes its listing to a file and -R with -H writes one per directory.
+const TREE: ReadCommand = {
+  prefix: ['tree'],
+  options: {
+    '-a': 'flag',
+    '-d': 'flag',
+    '-f': 'flag',
+    '-i': 'flag',
+    '-l': 'flag',
+    '-s': 'flag',
+    '-h': 'flag',
+    '-D': 'flag',
+    '-F': 'flag',
+    '-C': 'flag',
+    '-L': 'positiveInteger',
+    '-I': 'string',
+    '-P': 'string',
+    '--dirsfirst': 'flag',
+    '--gitignore': 'flag',
+    '--noreport': 'flag',
+    '--prune': 'flag',
+  },
+  positionals: { min: 0, max: Number.MAX_SAFE_INTEGER },
+};
+
+// Queries of an existing graphify graph. They read graphify-out in the working directory,
+// so like readCommands they count only inside the project.
+const PROJECT_READS: ReadCommand[] = [
+  {
+    prefix: ['graphify', 'query'],
+    options: { '--budget': 'positiveInteger', '--dfs': 'flag' },
+    positionals: { min: 1, max: 1 },
+  },
+  { prefix: ['graphify', 'explain'], options: {}, positionals: { min: 1, max: 1 } },
+  { prefix: ['graphify', 'path'], options: {}, positionals: { min: 2, max: 2 } },
+  {
+    prefix: ['graphify', 'affected'],
+    options: { '--depth': 'positiveInteger' },
+    positionals: { min: 1, max: 1 },
+  },
+];
+
+// Commands that change files whatever their operands. On a protected branch these are
+// denied outright; other commands that are not reads ask for approval.
+const WRITERS = new Set([
+  'rm',
+  'rmdir',
+  'unlink',
+  'shred',
+  'mv',
+  'cp',
+  'ln',
+  'install',
+  'mkdir',
+  'touch',
+  'truncate',
+  'chmod',
+  'chown',
+  'tee',
+  'dd',
+  'patch',
+]);
+
+// Package manager subcommands that change dependencies, lock files or the manifest.
+const NODE_INSTALLS = [
+  'install',
+  'i',
+  'ci',
+  'add',
+  'remove',
+  'rm',
+  'uninstall',
+  'un',
+  'update',
+  'up',
+  'upgrade',
+  'link',
+  'unlink',
+  'prune',
+  'dedupe',
+  'version',
+  'init',
+];
+const INSTALLS: Record<string, string[]> = {
+  npm: NODE_INSTALLS,
+  pnpm: NODE_INSTALLS,
+  yarn: NODE_INSTALLS,
+  bun: NODE_INSTALLS,
+  pip: ['install', 'uninstall'],
+  pip3: ['install', 'uninstall'],
+  uv: ['add', 'remove', 'sync', 'lock'],
+  poetry: ['add', 'remove', 'install', 'lock', 'update'],
+  cargo: ['add', 'remove', 'update'],
+  dotnet: ['add', 'remove', 'new', 'restore'],
+  go: ['get', 'mod'],
+};
+
+function writes(segment: string[], root?: string) {
+  const [cmd, ...args] = runs(segment);
+  if (!cmd) return false;
+  const name = base(cmd);
+  if (WRITERS.has(name)) return true;
+  if (name === 'sed') return args.some((a) => /^-[^-]*i/.test(a) || abbreviates(a, ['--in-place']));
+  // git fetch only updates remote-tracking refs, never the working tree.
+  if (name === 'git') {
+    const verb = gitVerb([name, ...args]);
+    return verb !== undefined && verb !== 'fetch' && !isRead([name, ...args], [], root);
+  }
+  const verb = args.find((a) => !a.startsWith('-'));
+  return verb !== undefined && Boolean(INSTALLS[name]?.includes(verb));
+}
+
 const SED_ADDRESS = '(?:[0-9]+|\\$)(?:,(?:[0-9]+|\\$))?p';
 const SED_PRINT = new RegExp(`^${SED_ADDRESS}(?:;${SED_ADDRESS})*$`);
 
@@ -762,7 +904,7 @@ function projectDirectory(path: string | undefined, root: string | undefined) {
   }
 }
 
-function isRead(segment: string[], configured: ReadCommand[] = [], root?: string) {
+function isRead(segment: string[], configured: ReadCommand[] = [], root?: string): boolean {
   const [cmd, ...args] = segment;
   if (HELP_READERS.has(cmd!) && args.length === 1 && ['--help', '--version'].includes(args[0]!)) {
     return true;
@@ -846,6 +988,39 @@ function isRead(segment: string[], configured: ReadCommand[] = [], root?: string
     return false;
   }
   if (READERS.has(cmd!)) return true;
+  // date with operands other than a +format or -u sets the clock.
+  if (cmd === 'date') return args.every((a) => a.startsWith('+') || a === '-u' || a === '--utc');
+  // env with operands runs a command.
+  if (cmd === 'env') return !args.length;
+  if (cmd === 'printenv') return args.every((a) => !a.startsWith('-'));
+  if (cmd === 'tree') return configuredRead(segment, TREE, true);
+  if (cmd === 'xargs') {
+    let i = 0;
+    while (i < args.length && args[i]!.startsWith('-')) {
+      if (['-0', '--null', '-r', '--no-run-if-empty'].includes(args[i]!)) {
+        i++;
+      } else if (['-n', '-L', '-P'].includes(args[i]!) && /^[1-9][0-9]*$/.test(args[i + 1] ?? '')) {
+        i += 2;
+      } else {
+        return false;
+      }
+    }
+    // xargs appends stdin as more arguments, which can be options, so only readers that no
+    // option turns into a writer or a runner qualify: not env, find, tree, date, sort or rg.
+    const target = args.slice(i);
+    return target.length > 0 && XARGS_TARGETS.has(target[0]!) && isRead(target, [], root);
+  }
+  if (cmd === 'gh') {
+    const [group, verb] = args;
+    return (
+      Boolean(group && verb && GH_READS[group]?.includes(verb)) &&
+      !args.some((a) => a === '-t' || abbreviates(a, ['--show-token']))
+    );
+  }
+  // A followed log never exits and would hang the session.
+  if (cmd === 'docker') {
+    return DOCKER_READS.has(args[0] ?? '') && !args.some((a) => a === '-f' || a === '--follow');
+  }
   if (cmd === 'git') {
     const gitArgs = [...args];
     while (gitArgs.length) {
@@ -1021,8 +1196,10 @@ function readsIn(
   if (isCd(segment)) return true;
   if (!root) return isRead(segment, readCommands, root);
   const contained = dir !== null && inside(root, dir) && !nestedRepository(dir, root);
-  if (segment[0] === 'git') return contained && isRead(segment, readCommands, root);
-  return isRead(segment, contained ? readCommands : [], root);
+  if (segment[0] === 'git' || segment[0] === 'gh') {
+    return contained && isRead(segment, readCommands, root);
+  }
+  return isRead(segment, contained ? [...readCommands, ...PROJECT_READS] : [], root);
 }
 
 // A redirection writes the project unless its target is provably outside it.
@@ -1087,7 +1264,9 @@ export function shellKind(
   // A commented command is a read only if it also reads when '#' is a plain
   // word: trailing comment words become arguments, and a segment starting
   // with '#' is a missing command that runs nothing. Never a branch exemption.
-  if (classify(parsed, readCommands, root, cwd) !== 'read') return 'mutation';
+  const kind = classify(parsed, readCommands, root, cwd);
+  if (kind === 'write') return kind;
+  if (kind !== 'read') return 'mutation';
   const plain = parse(text, false);
   const kept = plain?.segments.map((segment) => !segment[0]!.startsWith('#'));
   const segments = plain?.segments.filter((_, i) => kept![i]);
@@ -1177,16 +1356,16 @@ function classify(
               : readsIn(s, dirs[i] ?? null, readCommands, root))),
       )
         ? 'branch'
-        : 'mutation';
+        : segments.some((s) => writes(s, root))
+          ? 'write'
+          : 'mutation';
   }
   if (!redirects.length) return kind;
   if (redirects.some((r) => writesHalvardData(r.path, root, dirs[r.segment] ?? cwd))) {
     return 'opaque';
   }
+  if (kind === 'opaque') return kind;
+  if (!root || !redirects.every((r) => writesOutside(r.path, root))) return 'write';
   // Writing outside the project is governed by the harness, as for file tools.
-  return kind === 'read' && root && redirects.every((r) => writesOutside(r.path, root))
-    ? 'outside'
-    : kind === 'opaque'
-      ? kind
-      : 'mutation';
+  return kind === 'read' ? 'outside' : kind === 'write' ? kind : 'mutation';
 }

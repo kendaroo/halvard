@@ -146,15 +146,25 @@ test('the workflow runner task commands work on protected branches', async (t) =
   }
   for (const command of [
     `${runner} task-handoff docs/tasks/task.md --author codex`,
-    `${runner} task-start login 'Add login' --author claude --apply`,
-    `${runner} task-start login 'Add login' --author claude --fix --fix`,
     `${runner} install-user --apply`,
-    `${runner} retro-events login extra`,
-    `node other.mjs task-start login 'Add login' --author claude`,
   ]) {
+    // Runner commands that write task files or Halvard's data are edits.
     assert.equal(
       (await call(root, 'claude', 'PreToolUse', 'Bash', { command })).decision,
       'deny',
+      command,
+    );
+  }
+  for (const command of [
+    `${runner} task-start login 'Add login' --author claude --apply`,
+    `${runner} task-start login 'Add login' --author claude --fix --fix`,
+    `${runner} retro-events login extra`,
+    `node other.mjs task-start login 'Add login' --author claude`,
+  ]) {
+    // Not recognised as runner calls, reads or known writes: they run only when approved.
+    assert.equal(
+      (await call(root, 'claude', 'PreToolUse', 'Bash', { command })).decision,
+      'ask',
       command,
     );
   }
@@ -223,6 +233,14 @@ test('an agent can leave a protected branch through cd and git -C spellings only
   for (const command of [
     `cd ${quote(other)} && ${start}`,
     `cd ${quote(root)} && ${start} --apply`,
+  ]) {
+    assert.equal(
+      (await call(root, 'claude', 'PreToolUse', 'Bash', { command })).decision,
+      'ask',
+      command,
+    );
+  }
+  for (const command of [
     `cd ${quote(root)} && touch new.txt`,
     `git -C ${quote(other)} switch -c fix/login`,
     `git -C ${quote(root)} checkout source.txt`,
@@ -288,13 +306,10 @@ test('a protected branch allows reads anywhere, writes outside the project and t
     'echo note >> source.txt',
     `cd ${quote(other)} | echo note > source.txt`,
     `cd ${quote(other)} && true & echo note > source.txt`,
-    `cd ${quote(other)} && git status`,
-    'uv run pytest -q --cache-clear',
     `echo note > ${quote(other)}/into/source.txt`,
     `echo note > ${quote(other)}/dangling`,
     `echo note > ${quote(other)}/sub/../source.txt`,
     `echo note > ${quote(workspace)}/login/claude-notes.md`,
-    'cd vendor && uv run pytest -q',
   ]) {
     for (const extra of [{}, { permission_mode: 'plan' }]) {
       assert.equal(
@@ -303,6 +318,24 @@ test('a protected branch allows reads anywhere, writes outside the project and t
         command,
       );
     }
+  }
+  // Unproven reads ask on the branch and stay denied in plan mode.
+  for (const command of [
+    `cd ${quote(other)} && git status`,
+    'uv run pytest -q --cache-clear',
+    'cd vendor && uv run pytest -q',
+  ]) {
+    assert.equal(
+      (await call(root, 'claude', 'PreToolUse', 'Bash', { command })).decision,
+      'ask',
+      command,
+    );
+    assert.equal(
+      (await call(root, 'claude', 'PreToolUse', 'Bash', { command }, { permission_mode: 'plan' }))
+        .decision,
+      'deny',
+      command,
+    );
   }
   assert.match(
     (await call(root, 'claude', 'PreToolUse', 'Bash', { command: 'uv run cargoo-graph query x' }))
@@ -408,7 +441,7 @@ test('history runners work from protected-branch subdirectories without widening
             { cwd: sub },
           )
         ).decision,
-        'deny',
+        'ask',
       );
       assert.equal(
         (await call(root, harness, 'PreToolUse', 'Bash', { command: `${runner} gate ${key}` }))
@@ -455,7 +488,7 @@ test('a review wrapper on a protected branch is recognised only with the session
     );
   }
   for (const other of ['/tmp/halvard.ts', `${runner}x`, '']) {
-    assert.equal((await wrapper(`HALVARD_RUNNER=${quote(other)} `)).decision, 'deny', other);
+    assert.equal((await wrapper(`HALVARD_RUNNER=${quote(other)} `)).decision, 'ask', other);
   }
 });
 
@@ -566,7 +599,7 @@ test('a shipping command denied on a protected branch says how to run it', async
   }
   assert.equal(
     (await bash('touch source.txt')).reason,
-    'No work on protected branch main. Create a feature or fix branch first. To trust a test or query command as a read, list it in readCommands.',
+    'No work on protected branch main. Create a feature or fix branch first.',
   );
 });
 

@@ -174,7 +174,8 @@ for (const harness of ['pi', 'claude', 'codex']) {
     }
     assert.equal((await bash('npm test', { permission_mode: 'plan' })).decision, 'deny');
     execFileSync('git', ['checkout', '-q', '-b', 'main'], { cwd: root });
-    assert.equal((await bash('npm test')).decision, 'deny');
+    assert.equal((await bash('npm test')).decision, 'ask');
+    assert.equal((await bash('npm install')).decision, 'deny');
     assert.equal((await bash('git commit -m x')).decision, 'deny');
     assert.equal((await bash('git push')).decision, 'ask');
     execFileSync('git', ['checkout', '-q', '-b', 'feature/test'], { cwd: root });
@@ -381,7 +382,7 @@ for (const harness of ['pi', 'claude', 'codex']) {
     for (const command of ['release-helper --help', 'make --version', 'python3 --help']) {
       assert.equal(
         (await call(root, harness, 'PreToolUse', 'Bash', { command })).decision,
-        'deny',
+        'ask',
         command,
       );
       assert.equal(
@@ -624,7 +625,7 @@ for (const harness of ['claude', 'codex', 'pi']) {
         );
         assert.equal(
           result.decision,
-          branch === 'main' ? 'deny' : undefined,
+          branch === 'main' ? 'ask' : undefined,
           `${branch}: ${command}`,
         );
       }
@@ -637,6 +638,7 @@ test('opaque commands on an undetermined branch retain the branch diagnosis', ()
     readonly: false,
     read: false,
     opaque: true,
+    writes: false,
     review: false,
     gate: false,
     gateConfigured: false,
@@ -688,7 +690,7 @@ for (const harness of ['pi', 'claude', 'codex']) {
     }
     assert.equal(
       (await call(root, harness, 'PreToolUse', 'Bash', { command: 'touch changed.txt' })).reason,
-      'No work on protected branch main. Create a feature or fix branch first. To trust a test or query command as a read, list it in readCommands.',
+      'No work on protected branch main. Create a feature or fix branch first.',
     );
     assert.equal(
       (
@@ -904,4 +906,63 @@ test('heredoc and pipe tricks keep shipping protection', async (t) => {
   }
   // A quoted delimiter keeps the body literal for a reader.
   assert.equal((await bash("cat > notes.md <<'EOF'\n$(git push)\nEOF")).decision, undefined);
+});
+
+test('a protected branch runs common reads, denies writes and asks for everything else', async (t) => {
+  const root = fixture(t);
+  execFileSync('git', ['checkout', '-q', '-b', 'main'], { cwd: root });
+  const decision = async (command: string, extra = {}) =>
+    (await call(root, 'claude', 'PreToolUse', 'Bash', { command }, extra)).decision;
+  for (const command of [
+    'gh pr view 22',
+    'gh pr list --state open',
+    'gh run view 123 --log',
+    'tree -L 2 -I node_modules',
+    'date',
+    'date +%Y-%m-%d',
+    'printenv PATH',
+    'env',
+    'git ls-files | xargs wc -l',
+    'graphify query "who calls decide"',
+    'graphify path a b',
+    'docker logs api',
+  ]) {
+    assert.equal(await decision(command), undefined, command);
+    assert.equal(await decision(command, { permission_mode: 'plan' }), undefined, command);
+  }
+  for (const command of [
+    'rm source.txt',
+    'cp source.txt copy.txt',
+    "sed -i '' s/a/b/ source.txt",
+    'echo x > source.txt',
+    'xargs rm < list.txt',
+    'env FOO=1 rm source.txt',
+    'npm install',
+    'npm i -D left-pad',
+    'git stash',
+    'git checkout source.txt',
+  ]) {
+    assert.equal(await decision(command), 'deny', command);
+  }
+  for (const command of [
+    'npm test',
+    'node -e "console.log(1)"',
+    'git fetch',
+    'curl -s https://example.com',
+    'tree -o listing.txt',
+    'gh auth status --show-token',
+    'gh api repos/x/y -X POST',
+    'date 0101',
+    'env FOO=1 make',
+    'xargs git show',
+    // xargs turns stdin into options or a command for the target.
+    'echo touch pwned | xargs env',
+    "printf -- '-delete\\n' | xargs find .",
+    'echo -o out.txt | xargs tree',
+    'docker logs -f api',
+  ]) {
+    assert.equal(await decision(command), 'ask', command);
+    assert.equal(await decision(command, { permission_mode: 'plan' }), 'deny', command);
+  }
+  assert.equal((await call(root, 'claude', 'PreToolUse', 'LSP', {})).decision, undefined);
 });

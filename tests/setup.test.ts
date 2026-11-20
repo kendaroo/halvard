@@ -143,15 +143,9 @@ test('setup proposals keep personal defaults out of the repo and personal read c
   assert.equal((await bash('graphify query "who calls handle"')).decision, undefined);
   assert.equal((await bash('graphify query --write out "x"')).decision, 'deny');
   assert.equal((await bash('graphify build')).decision, 'deny');
-  const documentation = readFileSync(new URL('../docs/configuration.md', import.meta.url), 'utf8');
-  const graphifyExample = documentation
-    .split('```json\n')
-    .slice(1)
-    .map((block) => block.split('\n```')[0]!)
-    .find((block) => block.includes('"graphify"'));
-  assert.ok(graphifyExample, 'configuration documents graphify typed read commands');
-  writeFileSync(join(home, 'personal.json'), graphifyExample);
-  assert.equal(loadProject(root).config.readCommands.length, 4);
+  // graphify queries are built-in reads, so they need no personal entry.
+  writeFileSync(join(home, 'personal.json'), '{}');
+  assert.equal(loadProject(root).config.readCommands.length, 0);
   for (const command of [
     'graphify query "who calls handle"',
     'graphify query "who calls handle" --budget 1500 --dfs',

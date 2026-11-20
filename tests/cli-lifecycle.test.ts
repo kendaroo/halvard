@@ -128,12 +128,13 @@ test('hooks recognize reordered review arguments and identical runner copies wit
   );
   const command = `node ${quote(join(copy, 'bin/halvard.ts'))} review --round 1 --author codex docs/tasks/task.md --gate-session ${key} --reviewer claude`;
   assert.equal((await handle('codex', payload(command))).decision, undefined);
-  assert.equal((await handle('codex', payload(command + ' --extra'))).decision, 'deny');
+  // Unrecognised runner calls are not proven reads, so on the protected branch they ask.
+  assert.equal((await handle('codex', payload(command + ' --extra'))).decision, 'ask');
   writeFileSync(join(copy, 'core/runtime.ts'), 'modified runner');
   assert.equal(
     (await handle('codex', payload(`node ${quote(join(copy, 'bin/halvard.ts'))} gate ${key}`)))
       .decision,
-    'deny',
+    'ask',
   );
 });
 

@@ -133,7 +133,7 @@ The full output of each run goes to its own `gate-<session key prefix>-<run>.log
 
 ## Read commands
 
-On a protected branch, and in plan or review mode, the guard runs only reads and denies everything else, because a script can write files even when its name sounds harmless. On a feature branch it does not classify commands.
+On a protected branch the guard runs reads freely and denies commands that certainly change files: file edits, writers such as `rm`, `cp`, `mv`, `touch` and `sed -i`, redirects into the project, package installs and Git commands other than reads and `git fetch`. Anything else, such as a test run, a script or a command the guard cannot prove only reads, asks for approval first, because a script can write files even when its name sounds harmless. Plan and review mode run only reads and deny everything else. On a feature branch the guard does not classify commands.
 
 To trust a fixed prefix followed by positional arguments:
 
@@ -167,38 +167,9 @@ A test run or query can still write files such as caches, and the guard cannot s
 
 Option values must be separate arguments. The guard rejects unknown options, abbreviations, combined short flags and `--name=value`. It also rejects `--` unless the prefix includes it, because programs may forward whatever follows. Trust only executables whose options you understand. Personal entries apply in every repository.
 
-To query an existing graphify graph, add these entries to the personal `readCommands` in `~/.halvard/config/personal.json`:
+Queries of an existing graphify graph are built-in reads inside the project: `graphify query <question>` with `--budget <n>` and `--dfs`, `graphify explain <node>`, `graphify path <a> <b>` and `graphify affected <node>` with `--depth <n>`. Halvard never builds, updates or installs graphify. Add `graphify-out/` to the project's `.gitignore`.
 
-```json
-{
-  "readCommands": [
-    {
-      "prefix": ["graphify", "query"],
-      "options": {"--budget": "positiveInteger", "--dfs": "flag"},
-      "positionals": {"min": 1, "max": 1}
-    },
-    {
-      "prefix": ["graphify", "explain"],
-      "options": {},
-      "positionals": {"min": 1, "max": 1}
-    },
-    {
-      "prefix": ["graphify", "path"],
-      "options": {},
-      "positionals": {"min": 2, "max": 2}
-    },
-    {
-      "prefix": ["graphify", "affected"],
-      "options": {"--depth": "positiveInteger"},
-      "positionals": {"min": 1, "max": 1}
-    }
-  ]
-}
-```
-
-They allow reads only. Halvard never builds, updates or installs graphify. Add `graphify-out/` to the project's `.gitignore`.
-
-The built-in classifier also accepts pipes between readers and discard redirects such as `2>/dev/null`. Variables, `$(...)`, backticks, loops and output redirections other than a plain `>` or `>>` to a literal path make a command unclassifiable, so the guard denies it wherever only reads may run. A read whose plain `>` or `>>` target is an absolute or `~/` path outside the project and the team workspace passes; a relative target, a target with a `..` component or any other path is a change. A glob needs a literal directory prefix. `git -C` counts as a read only when it names the project root by absolute path. Built-in readers count as reads after a `cd` anywhere. Git and `readCommands` entries count as reads only inside the project and outside nested repositories, because the directory they run in can supply executable configuration. A `cd` moves later commands only inside an unbroken `&&` chain from the start of the command, and a relative `cd` may not climb above the starting directory. After the first `;`, `||`, `&` or newline that follows a `cd`, the guard treats the directory as unknown. `--help` and `--version` count as reads only for the built-in readers and for `git`, `rg`, `grep`, `find`, `sed`, `jq`, `node`, `npm` and `herdr`.
+The built-in classifier also accepts pipes between readers and discard redirects such as `2>/dev/null`. Variables, `$(...)`, backticks, loops and output redirections other than a plain `>` or `>>` to a literal path make a command unclassifiable, so the guard denies it on protected branches and wherever only reads may run. A read whose plain `>` or `>>` target is an absolute or `~/` path outside the project and the team workspace passes; a relative target, a target with a `..` component or any other path is a change. A glob needs a literal directory prefix. `git -C` counts as a read only when it names the project root by absolute path. Built-in readers count as reads after a `cd` anywhere. Git and `readCommands` entries count as reads only inside the project and outside nested repositories, because the directory they run in can supply executable configuration. A `cd` moves later commands only inside an unbroken `&&` chain from the start of the command, and a relative `cd` may not climb above the starting directory. After the first `;`, `||`, `&` or newline that follows a `cd`, the guard treats the directory as unknown. The built-in readers also cover `date` with a `+format`, `printenv`, `env` without arguments, `tree` without `-o`, `xargs` in front of `cat`, `grep`, `head`, `tail`, `wc`, `ls` and similar readers that no extra option turns into a writer, `docker logs` without `--follow`, `inspect`, `ps` and `images`, and the GitHub CLI's query subcommands such as `gh pr view`, `gh pr diff`, `gh run view` and `gh search code`; `gh` counts as a read only inside the project, like Git. `--help` and `--version` count as reads only for the built-in readers and for `git`, `rg`, `grep`, `find`, `sed`, `jq`, `node`, `npm` and `herdr`.
 
 Older files may still contain `protectedPaths` or `workflow.shellApproval`. The guard accepts and ignores both. On a feature branch, shell commands never ask except commit, merge, push and anything containing `publish`, `push`, `deploy`, `release` or `upload`. The guard reads the command text. It catches ordinary spellings, including `/usr/bin/git`, Git global options, chains, line continuations and `sh -c` scripts. It misses a command built in a variable or run from a script file, and shell commands can still write protected files. The hooks are guardrails for the workflow and give no OS-level protection; use the harness sandbox when you need that.
 

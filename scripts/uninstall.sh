@@ -425,5 +425,13 @@ printf '\n%s\n' "$(paint 1 'Done.') Restart every open Claude Code, Codex, Pi, G
 printf '%s\n' 'Repositories set up with "halvard.ts install <repo>" keep their own plugins/halvard copy and settings; remove those in each repository.'
 if [ -z "$purge" ]; then
   [ -e "$personal/personal.json" ] || personal=$legacy_personal
-  echo "Kept $(tilde "$personal")/personal.json and $(tilde "$workspace"); run with --purge to remove them too."
+  # Name only what is still there; an earlier --purge or a hand cleanup may have removed it.
+  kept=
+  them=it
+  if [ -e "$personal/personal.json" ]; then kept="$(tilde "$personal")/personal.json"; fi
+  if [ -e "$workspace" ]; then
+    [ -z "$kept" ] || them=them
+    kept="${kept:+$kept and }$(tilde "$workspace")"
+  fi
+  [ -z "$kept" ] || echo "Kept $kept; run with --purge to remove $them too."
 fi

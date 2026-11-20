@@ -99,7 +99,7 @@ test('branch classification requires a branch operation', (t) => {
   for (const command of ['git status', 'git log', 'cd vendor && ls']) {
     assert.equal(shellKind(command, [], root, root), 'read', command);
   }
-  assert.equal(shellKind('git switch -c fix/x && touch source.txt', [], root, root), 'mutation');
+  assert.equal(shellKind('git switch -c fix/x && touch source.txt', [], root, root), 'write');
 });
 
 test('only work on the project tree counts against a protected branch', (t) => {
@@ -137,18 +137,22 @@ test('only work on the project tree counts against a protected branch', (t) => {
   for (const command of [
     `cd ${other} && git status`,
     `cd ${other} && inspect read x`,
+    `uv run pytest -q > ${other}/log`,
+    `git switch -c fix/x > ${other}/log`,
+  ]) {
+    assert.equal(shellKind(command, inspect, root, root), 'mutation', command);
+  }
+  for (const command of [
     `cd ${other} && git switch -c fix/x`,
     `cd ${root} && cd ${other} && git status && cd ${root} && git switch -c fix/x`,
     'echo note >> notes.md',
     `echo note > ${root}/notes.md`,
     `cd ${other} && echo note > ${root}/notes.md`,
-    `uv run pytest -q > ${other}/log`,
-    `git switch -c fix/x > ${other}/log`,
     `cd ${other} && touch notes.md`,
     // A relative target depends on a directory guess, so it never counts as outside.
     `cd ${other} && printf x > notes.md`,
   ]) {
-    assert.equal(shellKind(command, inspect, root, root), 'mutation', command);
+    assert.equal(shellKind(command, inspect, root, root), 'write', command);
   }
   for (const command of [
     `echo note >| ${other}/MEMORY.md`,
@@ -157,7 +161,8 @@ test('only work on the project tree counts against a protected branch', (t) => {
   ]) {
     assert.equal(shellKind(command, inspect, root, root), 'opaque', command);
   }
-  assert.equal(shellKind(`echo note >> ${other}/MEMORY.md`, []), 'mutation');
+  // Without a project root no redirect target is known to be outside.
+  assert.equal(shellKind(`echo note >> ${other}/MEMORY.md`, []), 'write');
 });
 
 test('a write counts as outside only where the shell surely runs it outside the project', (t) => {
@@ -195,11 +200,11 @@ test('a write counts as outside only where the shell surely runs it outside the 
     `echo note > ${other}/dangling`,
     `echo note > ${other}/a/link/../source.txt`,
     `echo note > ${workspace}/task/claude-notes.md`,
-    // Configured commands load the nested repository's configuration.
-    'cd vendor && inspect read x',
   ]) {
-    assert.equal(shellKind(command, inspect, root, root), 'mutation', command);
+    assert.equal(shellKind(command, inspect, root, root), 'write', command);
   }
+  // Configured commands load the nested repository's configuration.
+  assert.equal(shellKind('cd vendor && inspect read x', inspect, root, root), 'mutation');
   for (const command of [
     // A background list, a skipped cd or a logical .. leaves git where the model cannot follow.
     `cd ${other} ; false && cd ${root} && true ; git status`,
@@ -208,14 +213,23 @@ test('a write counts as outside only where the shell surely runs it outside the 
     `cd ${other}/a/link && cd .. && git status`,
     `cd ../${basename(root)} && git status`,
     `cd sub && cd ../../${basename(root)} && git status`,
-    // Configured commands beside a branch switch keep their directory limit.
-    `cd vendor && inspect read x && cd ${root} && git switch -c fix/x`,
   ]) {
     assert.equal(shellKind(command, inspect, root, root), 'mutation', command);
   }
+  // Configured commands beside a branch switch keep their directory limit, so the switch
+  // no longer counts as leaving the branch and is a plain Git write.
+  assert.equal(
+    shellKind(
+      `cd vendor && inspect read x && cd ${root} && git switch -c fix/x`,
+      inspect,
+      root,
+      root,
+    ),
+    'write',
+  );
   assert.equal(
     shellKind('inspect read x && git switch -c fix/x', inspect, root, join(root, 'vendor')),
-    'mutation',
+    'write',
   );
   for (const command of [
     'cd vendor && cat x',

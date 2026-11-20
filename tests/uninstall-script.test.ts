@@ -166,6 +166,28 @@ test('uninstall script removes Halvard and the earlier install and keeps unrelat
   assert.ok(existsSync(join(home, '.claude/plugins/cache/other/kept/1.0.0')));
   assert.ok(existsSync(join(home, '.config/halvard/personal.json')));
   assert.ok(existsSync(join(home, '.halvard/app/task')));
+  assert.ok(
+    result.stdout.includes(
+      'Kept ~/.config/halvard/personal.json and ~/.halvard; run with --purge to remove them too.',
+    ),
+  );
+});
+
+test('uninstall script names only the personal data that is still there', (t) => {
+  const none = runScript(t, 'uninstall.sh', installed);
+  assert.equal(none.status, 0, none.stderr);
+  assert.doesNotMatch(none.stdout, /Kept/);
+
+  const workspaceOnly = runScript(t, 'uninstall.sh', installed, {
+    prepare: (home) => {
+      mkdirSync(join(home, '.halvard/workspace/app'), { recursive: true });
+      writeFileSync(join(home, '.halvard/.layout'), '2\n');
+    },
+  });
+  assert.equal(workspaceOnly.status, 0, workspaceOnly.stderr);
+  assert.ok(
+    workspaceOnly.stdout.includes('Kept ~/.halvard/workspace; run with --purge to remove it too.'),
+  );
 });
 
 test('uninstall script with --purge also removes personal data and workspace permissions', (t) => {

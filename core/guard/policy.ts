@@ -4,6 +4,7 @@ interface PolicyInput {
   readonly: boolean;
   read: boolean;
   opaque: boolean;
+  writes: boolean;
   review: boolean;
   gate: boolean;
   gateConfigured: boolean;
@@ -22,6 +23,7 @@ export function evaluatePolicy({
   readonly,
   read,
   opaque,
+  writes,
   review,
   gate,
   gateConfigured,
@@ -53,14 +55,15 @@ export function evaluatePolicy({
         : `Cannot determine the branch. ${reason}`,
     };
   }
-  if (protectedBranches.includes(branch) && !shipping) {
+  // Any other command that is not a read asks; the runtime turns it into an approval request.
+  if (protectedBranches.includes(branch) && !shipping && (shippingAttempt || opaque || writes)) {
     return {
       decision: 'deny',
       reason: shippingAttempt
         ? `No work on protected branch ${branch}. Run each shipping command alone and plain, for example git push origin ${branch}, without a pipe, chain, cd or redirect; it then asks for approval.${opaque ? ' Write names literally, without variables or substitution.' : ''}`
         : opaque
           ? `${opaqueReason} For real changes, create a feature or fix branch first.`
-          : `No work on protected branch ${branch}. Create a feature or fix branch first. To trust a test or query command as a read, list it in readCommands.`,
+          : `No work on protected branch ${branch}. Create a feature or fix branch first.`,
     };
   }
   return null;
