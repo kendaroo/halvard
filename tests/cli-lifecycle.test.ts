@@ -24,6 +24,7 @@ import { parseCommand } from '../src/cli.ts';
 import { doctor } from '../src/setup/doctor.ts';
 import { handle } from '../src/hook/handle.ts';
 import { pluginRoot, quote } from '../src/plugin.ts';
+import { fakeReviewers } from './review-fixture.ts';
 import { recoverReview, reviewKey } from '../src/workflow/review.ts';
 import {
   handoffTask,
@@ -213,6 +214,8 @@ test('README setup and task-start work in an isolated HOME and repository', (t) 
   const home = join(root, '../quickstart-home-' + root.split('/').pop());
   mkdirSync(home);
   t.after(() => rmSync(home, { recursive: true, force: true }));
+  // doctor reports a missing reviewer CLI, so stand-ins answer for both harnesses.
+  fakeReviewers(t);
   const env = {
     ...process.env,
     HOME: home,

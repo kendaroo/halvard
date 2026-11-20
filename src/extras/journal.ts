@@ -39,6 +39,7 @@ const TASK_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
 // A tracker key names one ticket across repositories; any other id is local to its repository.
 const TRACKER_KEY = /^[A-Z][A-Z0-9]*-[0-9]+$/;
 const MARKER = '.halvard-vault';
+const VAULT_MARKER = 'Halvard journal vault: Halvard writes, commits and pushes here.\n';
 const SOURCE_LIMIT = 5 * 1024 * 1024;
 // Run-log fields worth keeping in the vault. Reasons, steps and session keys stay out:
 // a failed gate's step names the configured command.
@@ -286,7 +287,11 @@ export function initVault(config = journalConfig(), cwd?: string, adopt = false)
       const umask = process.umask(0o077);
       try {
         vaultGit(dirname(vault), ['clone', '--quiet', '--', config.remote, temp], 120000);
+        // The marker goes in before the move: another init that sees the vault without it
+        // would take it for a foreign repository.
+        const marked = createVault(temp, MARKER, VAULT_MARKER);
         renameSync(temp, vault);
+        if (marked) created.push(MARKER);
         cloned = true;
       } catch (err) {
         if (!['EEXIST', 'ENOTEMPTY'].includes((err as NodeJS.ErrnoException).code ?? '')) {
@@ -318,8 +323,7 @@ export function initVault(config = journalConfig(), cwd?: string, adopt = false)
   // Nothing in the folder changes until its Git repository is known to be its own.
   ownRepository(vault);
   chmodSync(vault, 0o700);
-  const marker = 'Halvard journal vault: Halvard writes, commits and pushes here.\n';
-  if (createVault(vault, MARKER, marker)) created.push(MARKER);
+  if (createVault(vault, MARKER, VAULT_MARKER)) created.push(MARKER);
   checkVault(vault);
   if (createVault(vault, 'CLAUDE.md', readFileSync(SCHEMA, 'utf8'))) created.push('CLAUDE.md');
   if (createVault(vault, 'AGENTS.md', 'Read CLAUDE.md: it is the schema for this vault.\n')) {
