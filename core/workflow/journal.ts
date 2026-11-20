@@ -11,11 +11,12 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
   writeSync,
 } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { basename, dirname, join, relative, resolve } from 'node:path';
@@ -288,14 +289,22 @@ export function initVault(config = journalConfig(), cwd?: string, adopt = false)
     outer();
     if (config.remote) {
       mkdirSync(dirname(vault), { recursive: true });
-      // The clone is private from its first file.
+      // The clone is private from its first file. It lands beside the vault and moves into
+      // place, so of two inits at once one clone wins and the other uses it.
+      const temp = `${vault}.${randomUUID()}.clone`;
       const umask = process.umask(0o077);
       try {
-        vaultGit(dirname(vault), ['clone', '--quiet', '--', config.remote, vault], 120000);
+        vaultGit(dirname(vault), ['clone', '--quiet', '--', config.remote, temp], 120000);
+        renameSync(temp, vault);
+        cloned = true;
+      } catch (err) {
+        if (!['EEXIST', 'ENOTEMPTY'].includes((err as NodeJS.ErrnoException).code ?? '')) {
+          throw err;
+        }
       } finally {
         process.umask(umask);
+        rmSync(temp, { recursive: true, force: true });
       }
-      cloned = true;
     } else {
       mkdirSync(vault, { recursive: true, mode: 0o700 });
     }
@@ -368,25 +377,31 @@ class Sources {
 }
 
 const DATE = /\b\d{4}-\d{2}-\d{2}\b/;
+// The heading halvard-retro writes for each entry.
+const RETRO_HEADING = /^#{1,2} \d{4}-\d{2}-\d{2} \| repo: (\S+) \| task: (\S+)\s*$/;
 
 const headingWords = (line: string) =>
-  new Set(
-    line
-      .replace(/^#+\s*/, '')
-      .split(/[\s|,;:()[\]`*]+/)
-      .filter(Boolean),
-  );
+  line
+    .replace(/^#+\s*/, '')
+    .split(/[\s|,;:()[\]`*]+/)
+    .filter(Boolean);
 
-// The entries of one retro log whose heading names the repository and the task as words of
-// their own. An entry starts at a dated heading and runs to the next one; undated headings
-// are its subsections and never start a match.
+// The entries of one retro log for the repository and task. An entry starts at a dated
+// heading of level one or two and runs to the next; deeper headings are its subsections,
+// dated or not. An entry heading in the retro skill's form matches on its fields; an older
+// heading matches when the repository and the task are each one of its words exactly once.
 export function retroEntries(text: string, repo: string, task: string) {
   const out: string[] = [];
   let keep = false;
   for (const line of text.split('\n')) {
-    if (/^#{1,6} /.test(line) && DATE.test(line)) {
-      const words = headingWords(line);
-      keep = words.has(repo) && words.has(task);
+    if (/^#{1,2} /.test(line) && DATE.test(line)) {
+      const fields = line.match(RETRO_HEADING);
+      if (fields) keep = fields[1] === repo && fields[2] === task;
+      else {
+        const words = headingWords(line);
+        const once = (word: string) => words.filter((other) => other === word).length === 1;
+        keep = repo !== task && once(repo) && once(task);
+      }
     }
     if (keep) out.push(line);
   }
@@ -519,7 +534,20 @@ export function ingestTask(cwd: string, task: string) {
     );
   }
   const paths = [...plan.keys()];
-  const nested = paths.find((path) => paths.some((other) => path.startsWith(`${other}/`)));
+  // The vault may sit on a case-insensitive filesystem, so names that differ only in case
+  // or Unicode form count as the same destination.
+  const fold = (path: string) => path.normalize('NFC').toLowerCase();
+  const seen = new Map<string, string>();
+  for (const path of paths) {
+    const other = seen.get(fold(path));
+    if (other) {
+      throw new Error(`${plan.get(path)!.from} and ${plan.get(other)!.from} would share ${path}`);
+    }
+    seen.set(fold(path), path);
+  }
+  const nested = paths.find((path) =>
+    paths.some((other) => fold(path).startsWith(`${fold(other)}/`)),
+  );
   if (nested) throw new Error(`${plan.get(nested)!.from} needs a folder where a file goes`);
 
   // A destination where an earlier ingest left a folder, or under a path it left as a file,
@@ -533,8 +561,11 @@ export function ingestTask(cwd: string, task: string) {
         throw new Error(`${plan.get(to)!.from} needs a folder where ${at} is a file`);
       }
     }
-    if (lstatSync(join(vault, journal, to), { throwIfNoEntry: false })?.isDirectory()) {
-      throw new Error(`${plan.get(to)!.from} would replace the folder ${join(vault, journal, to)}`);
+    const leaf = lstatSync(join(vault, journal, to), { throwIfNoEntry: false });
+    if (leaf && !leaf.isFile()) {
+      throw new Error(
+        `${plan.get(to)!.from} would replace ${join(vault, journal, to)}, which is not a regular file`,
+      );
     }
   }
 
@@ -553,7 +584,9 @@ export function ingestTask(cwd: string, task: string) {
     (writeVault(vault, `${journal}/${to}`, file.data) ? copied : unchanged).push(file.from);
   }
   appendVault(vault, `${space}/log.md`, `\n## [${today()}] ingest | ${task} (${repo})\n`);
-  const page = TRACKER_KEY.test(task) ? task : `${repo}--${task}`;
+  // A local task id is unique only within its repository, and two repositories can share
+  // a folder name.
+  const page = TRACKER_KEY.test(task) ? task : `${repo}-${identity.slice(0, 6)}--${task}`;
   return {
     vault,
     space,
@@ -622,15 +655,28 @@ export function commitVault(message: string, cwd?: string) {
   );
   const ours = (file: string) => paths.some((path) => file === path || file.startsWith(`${path}/`));
   const list = (args: string[]) => vaultGit(vault, args).split('\0').filter(Boolean);
-  // Without rename detection a staged rename shows both its old and its new path.
-  const staged = () => list(['diff', '--cached', '--name-only', '--no-renames', '-z']);
-  const foreign = staged().filter((file) => !ours(file));
-  if (foreign.length) {
-    throw new Error(
-      `the vault has staged changes outside the journal (${foreign.slice(0, 5).join(', ')}); commit or unstage them first`,
-    );
-  }
-  vaultGit(vault, ['add', '-A', '--', ...paths]);
+  // Without rename detection a staged rename shows both its old and its new path, and
+  // without submodule ignoring a staged gitlink always shows.
+  const staged = () =>
+    list(['diff', '--cached', '--name-only', '--no-renames', '--ignore-submodules=none', '-z']);
+  const outside = () => {
+    const foreign = staged().filter((file) => !ours(file));
+    if (foreign.length) {
+      throw new Error(
+        `the vault has staged changes outside the journal (${foreign.slice(0, 5).join(', ')}); commit or unstage them first`,
+      );
+    }
+  };
+  outside();
+  // Git refuses to add a path its ignore rules exclude, so those stay out of the commit.
+  const ignored = spawnSync('git', ['check-ignore', '-z', '--stdin'], {
+    cwd: vault,
+    encoding: 'utf8',
+    input: paths.map((path) => `${path}\0`).join(''),
+  }).stdout.split('\0');
+  const add = paths.filter((path) => !ignored.includes(path));
+  if (add.length) vaultGit(vault, ['add', '-A', '--', ...add]);
+  outside();
   const files = staged();
   let committed = false;
   if (files.length) {
@@ -652,10 +698,15 @@ export function commitVault(message: string, cwd?: string) {
       );
     }
     // Push whatever is still unpublished, so a retry after a failed push finishes it even
-    // with nothing new to commit.
-    const ahead = published
-      ? Number(vaultGit(vault, ['rev-list', '--count', `${name}/${branch}..HEAD`]).trim())
-      : Number(committed || vaultGit(vault, ['rev-list', '--count', 'HEAD']).trim() !== '0');
+    // with nothing new to commit. FETCH_HEAD is the tip the pull fetched, whatever the
+    // remote's fetch refspec; an unborn branch has nothing to publish.
+    const born =
+      spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: vault }).status === 0;
+    const ahead = !born
+      ? 0
+      : published
+        ? Number(vaultGit(vault, ['rev-list', '--count', 'FETCH_HEAD..HEAD']).trim())
+        : 1;
     try {
       if (ahead) {
         vaultGit(vault, ['push', '--quiet', name, `${branch}:${branch}`], 120000);
@@ -703,8 +754,9 @@ export function journalMilestone(
 ) {
   const { journal } = personalConfig();
   // While Halvard's data is in the earlier layout nothing is logged, and a claim folder
-  // would land inside the earlier workspace.
-  if (!journal || !rootIsCurrent()) return null;
+  // would land inside the earlier workspace. A vault every journal command refuses gets
+  // no reminder either.
+  if (!journal || !rootIsCurrent() || overlapsData(physicalPath(journal.vault))) return null;
   const file = namedTaskFile(project, named) ?? branchTaskFile(project);
   if (!file) return null;
   const task = basename(file, '.md');

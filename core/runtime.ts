@@ -475,9 +475,14 @@ async function decide(harness: string | undefined, raw: unknown): Promise<HookRe
               (action.kind === 'files'
                 ? onlyTask(action.files.map((file) => namedTaskFile(project, file.path)))
                 : undefined));
-        // The note is a reminder; reading task files or logs must not fail the tool call.
+        // Only gate calls take their task from the branch; an edit counts only when it names
+        // exactly one task file. The note is a reminder; reading task files or logs must not
+        // fail the tool call.
         try {
-          const milestone = journalMilestone(project, harness, named, payload.outcome_unknown);
+          const milestone =
+            action.kind === 'files' && !named
+              ? null
+              : journalMilestone(project, harness, named, payload.outcome_unknown);
           if (milestone) notes.push(milestone);
         } catch {}
       }

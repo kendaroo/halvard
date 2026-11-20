@@ -1,7 +1,7 @@
 import type { TestContext } from 'node:test';
 import './environment.ts';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -29,7 +29,13 @@ import { startTask } from '../core/workflow/tasks.ts';
 import { runGate } from '../core/workflow/gate.ts';
 import { sessionKey } from '../core/state.ts';
 import { pluginRoot, quote } from '../core/shared/plugin.ts';
-import { commitVault, ingestTask, initVault, retroEntries } from '../core/workflow/journal.ts';
+import {
+  commitVault,
+  ingestTask,
+  initVault,
+  journalMilestone,
+  retroEntries,
+} from '../core/workflow/journal.ts';
 
 const identity = ['-c', 'user.name=F', '-c', 'user.email=f@example.invalid'];
 const git = (cwd: string, args: string[]) =>
@@ -151,6 +157,17 @@ test("the vault stays out of Halvard's data folders, links included", (t) => {
     personal(t, { vault: path });
     assert.throws(() => initVault(), /data folders/, path);
   }
+  // personal.json still loads for everything else, and no reminder points at that vault.
+  const root = repo(t);
+  startTask(root, { id: 'cart', title: 'Cart', author: 'claude' });
+  const task = join(root, 'docs/tasks/cart.md');
+  writeFileSync(task, readFileSync(task, 'utf8').replace('**Status:** open.', '**Status:** done.'));
+  assert.equal(journalMilestone(loadProject(root), 'claude', 'docs/tasks/cart.md'), null);
+  personal(t, { vault: join(temp(t, 'journal-vault-'), 'brain') });
+  assert.match(
+    journalMilestone(loadProject(root), 'claude', 'docs/tasks/cart.md') ?? '',
+    /reached done/,
+  );
 });
 
 test('journal-init adopts an existing Git repository only when told to', (t) => {
@@ -194,7 +211,7 @@ test('journal-init refuses a vault inside another repository or overlapping its 
   assert.throws(() => initVault(undefined, join(root, '.halvard.json', '..')), /overlaps/);
 });
 
-test('journal-init clones the remote when the vault folder is missing', (t) => {
+test('journal-init clones the remote when the vault folder is missing', async (t) => {
   const dir = temp(t, 'journal-remote-');
   const remote = join(dir, 'remote.git');
   git(dir, ['init', '-q', '--bare', remote]);
@@ -212,6 +229,23 @@ test('journal-init clones the remote when the vault folder is missing', (t) => {
   assert.ok(existsSync(join(path, 'personal/wiki/now.md')));
   // The clone was private from its first file.
   assert.equal((statSync(join(path, 'CLAUDE.md')).mode & 0o777).toString(8), '600');
+
+  // Two inits at once for a missing vault both succeed on one clone.
+  const third = join(dir, 'third-machine');
+  personal(t, { vault: third, remote });
+  const init = () =>
+    new Promise<number | null>((done) =>
+      spawn(process.execPath, [resolve(pluginRoot, 'bin/halvard.ts'), 'journal-init'], {
+        cwd: dir,
+        stdio: 'ignore',
+      }).on('exit', done),
+    );
+  assert.deepEqual(await Promise.all([init(), init()]), [0, 0]);
+  assert.equal(readFileSync(join(third, 'CLAUDE.md'), 'utf8'), 'shared schema\n');
+  assert.deepEqual(
+    readdirSync(dir).filter((name) => name.startsWith('third-machine')),
+    ['third-machine'],
+  );
 });
 
 test('ingest copies notes, team files, run log and retro entries, never deleting', async (t) => {
@@ -248,7 +282,7 @@ test('ingest copies notes, team files, run log and retro entries, never deleting
   const dest = join(path, 'work/raw/journals/shop/cart');
   assert.equal(first.space, 'work');
   assert.equal(first.journal, dest);
-  assert.equal(first.page, join(path, 'work/wiki/tickets/shop--cart.md'));
+  assert.match(first.page, /\/work\/wiki\/tickets\/shop-[0-9a-f]{6}--cart\.md$/);
   assert.equal(
     readFileSync(join(dest, 'halvard/task.md'), 'utf8'),
     readFileSync(join(root, 'docs/tasks/cart.md'), 'utf8'),
@@ -305,6 +339,18 @@ test('a destination an earlier ingest left as the other type stops ingest before
     readFileSync(join(path, 'personal/log.md'), 'utf8').includes('ingest | cart'),
     false,
   );
+  // A link where a copy goes stops ingest too.
+  rmSync(join(dest, 'halvard'));
+  mkdirSync(join(dest, 'halvard'));
+  symlinkSync(join(root, '.halvard.json'), join(dest, 'halvard/task.md'));
+  assert.throws(() => ingestTask(root, 'cart'), /not a regular file/);
+  rmSync(join(dest, 'halvard/task.md'));
+  // Names that differ only in case are one destination on a case-insensitive vault.
+  mkdirSync(join(root, 'docs/tickets/cart'), { recursive: true });
+  writeFileSync(join(root, 'docs/tickets/cart-Notes.md'), 'one\n');
+  writeFileSync(join(root, 'docs/tickets/cart/cart-notes.md'), 'two\n');
+  assert.throws(() => ingestTask(root, 'cart'), /would share/);
+  assert.deepEqual(readdirSync(join(dest, 'halvard')), []);
 });
 
 test('a tracker key gets one page for every repository, and spaces match by folder', (t) => {
@@ -424,6 +470,37 @@ test('journal-commit commits only the journal and pushes only with push set', (t
   assert.throws(() => commitVault('two\nlines'), /one line/);
 });
 
+test('journal-commit handles adopted vaults with unusual Git setups', (t) => {
+  const dir = temp(t, 'journal-adopted-');
+  const remote = join(dir, 'remote.git');
+  git(dir, ['init', '-q', '--bare', remote]);
+  const path = vault(t);
+  personal(t, { vault: path, push: true, remote });
+  // Local ignore rules leave nothing to stage, so the branch stays unborn.
+  writeFileSync(join(path, '.git/info/exclude'), '*\n');
+  const unborn = commitVault('nothing yet');
+  assert.equal(unborn.note, 'nothing to commit');
+  assert.equal(unborn.pushed, false);
+  writeFileSync(join(path, '.git/info/exclude'), '');
+
+  // A staged gitlink outside the journal shows even when Git ignores submodules.
+  git(path, ['config', 'diff.ignoreSubmodules', 'all']);
+  const sha = git(dir, ['--git-dir', remote, 'hash-object', '-t', 'blob', '--stdin']).trim();
+  git(path, ['update-index', '--add', '--cacheinfo', `160000,${sha},sub`]);
+  assert.throws(() => commitVault('x'), /outside the journal \(sub\)/);
+  git(path, ['rm', '-q', '--cached', 'sub']);
+
+  // A fetch refspec that keeps the branch outside refs/remotes still publishes and retries.
+  assert.equal(git(path, ['remote', 'get-url', 'origin']).trim(), remote);
+  git(path, ['config', 'remote.origin.fetch', '+refs/heads/*:refs/custom/*']);
+  assert.equal(commitVault('first').pushed, true);
+  writeFileSync(join(path, 'personal/wiki/now.md'), 'second\n');
+  const second = commitVault('second');
+  assert.equal(second.pushed, true);
+  assert.match(git(remote, ['log', '--oneline', '-1', second.branch!]), /second/);
+  assert.equal(commitVault('again').pushed, false);
+});
+
 const postWrite = (root: string, file = 'a.txt', is_error = false) =>
   handle('claude', {
     cwd: root,
@@ -438,16 +515,46 @@ test('the hook tells the agent once per milestone to journal the task', async (t
   const root = repo(t);
   personal(t, null);
   startTask(root, { id: 'cart', title: 'Cart', author: 'claude' });
-  await runGate(root, sessionKey(root, 'claude', 's1'));
-  assert.equal((await postWrite(root)).context, undefined);
+  const key = sessionKey(root, 'claude', 's1');
+  const runner = resolve(pluginRoot, 'bin/halvard.ts');
+  const command = `node ${quote(runner)} gate ${key}`;
+  // The real gate command, and the hook that follows it.
+  const run = (exit: number) => {
+    const config = JSON.parse(readFileSync(join(root, '.halvard.json'), 'utf8'));
+    config.gate = [process.execPath, '-e', `process.exit(${exit})`];
+    writeFileSync(join(root, '.halvard.json'), JSON.stringify(config));
+    const result = spawnSync(process.execPath, [runner, 'gate', key], { cwd: root });
+    assert.equal(result.status, exit ? 1 : 0);
+  };
+  const hook = () =>
+    handle('claude', {
+      cwd: root,
+      session_id: 's1',
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Bash',
+      tool_input: { command },
+    });
+  run(0);
+  assert.equal((await hook()).context, undefined);
   personal(t, { vault: join(temp(t, 'journal-vault-'), 'brain') });
+  // Failed gates reach nothing.
+  rmSync(join(repoLogDirectory(root), 'cart', 'events.jsonl'), { force: true });
+  run(1);
+  assert.equal((await hook()).context, undefined);
+  run(1);
+  assert.equal((await hook()).context, undefined);
+  // An edit that names no task file claims nothing, even after a pass.
+  run(0);
+  assert.equal((await postWrite(root)).context, undefined);
   // Two hooks at once remind only once.
-  const both = await Promise.all([postWrite(root), postWrite(root)]);
+  const both = await Promise.all([hook(), hook()]);
   const notes = both.map((result) => result.context).filter(Boolean);
   assert.equal(notes.length, 1);
   assert.match(notes[0]!, /Halvard journal: task cart reached a passing gate\./);
   assert.match(notes[0]!, /halvard-journal/);
-  assert.equal((await postWrite(root)).context, undefined);
+  // A repeated passing gate does not remind again.
+  run(0);
+  assert.equal((await hook()).context, undefined);
 
   // Done counts only once the task file reads done, and only after a call that succeeded.
   const task = join(root, 'docs/tasks/cart.md');
@@ -615,4 +722,16 @@ test('retro entries are the sections whose heading names the repository and task
     '## 2026-01-01 shop cart\n\nA\n\n### detail\n\nB',
   );
   assert.equal(retroEntries(text, 'shop', 'missing'), '');
+
+  // The retro skill's heading matches on its fields, and a dated subsection stays inside.
+  const structured =
+    '## 2026-02-01 | repo: shop | task: cart\n\nE\n\n### 2026-02-02 follow-up\n\nF\n\n## 2026-02-03 | repo: cart | task: shop\n\nG\n\n## 2026-02-04 shop cart shop\n\nH\n';
+  assert.equal(
+    retroEntries(structured, 'shop', 'cart'),
+    '## 2026-02-01 | repo: shop | task: cart\n\nE\n\n### 2026-02-02 follow-up\n\nF',
+  );
+  assert.equal(
+    retroEntries(structured, 'cart', 'shop'),
+    '## 2026-02-03 | repo: cart | task: shop\n\nG',
+  );
 });

@@ -9,7 +9,7 @@ The vault holds one self-contained wiki per space, for example `work/` and `pers
 ```
 <space>/raw/journals/<repo>/<task>/   verbatim ticket notes; halvard/ holds the task file, team files, run log and retro entries
 <space>/raw/processed/                other sources after ingest (documents, exports, pages)
-<space>/wiki/tickets/<KEY>.md         one page per tracker key, or <repo>--<task>.md for a local task
+<space>/wiki/tickets/<KEY>.md         one page per tracker key, or <repo>-<id>--<task>.md for a local task
 <space>/wiki/now.md                   open work, one line each, Done below
 <space>/wiki/                         project, service, person, concept and overview pages
 <space>/index.md                      catalog of every wiki page, one line each
