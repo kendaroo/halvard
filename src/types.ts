@@ -2,9 +2,14 @@
 export const HARNESSES = ['claude', 'codex'] as const;
 export type Harness = (typeof HARNESSES)[number];
 
+// Effort levels both harnesses accept.
+export const REVIEW_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const;
+export type ReviewEffort = (typeof REVIEW_EFFORTS)[number];
+
 // Settings for a harness when it reviews.
 export interface ReviewerSettings {
   model?: string | undefined;
+  effort?: ReviewEffort | undefined;
 }
 
 export interface ReviewException {
@@ -194,6 +199,13 @@ export interface ReviewFinding {
   previous?: string;
 }
 
+// What became of a finding by the next round.
+export interface FindingOutcome {
+  finding: string;
+  severity: ReviewFinding['severity'];
+  outcome: 'fixed' | 'unresolved' | 'deferred';
+}
+
 export interface ReviewVerdict {
   verdict: 'pass' | 'blocked';
   standards: string;
@@ -206,6 +218,8 @@ export interface ReviewRecord extends ReviewVerdict {
   model: string;
   authorization: string | null;
   requestedModel: string;
+  // The reasoning effort the reviewer ran at; absent in rounds recorded before Halvard set it.
+  effort?: string;
   transport: string;
   author: string;
   tree: string;
@@ -218,6 +232,8 @@ export interface ReviewRecord extends ReviewVerdict {
   // The task's Out of scope, Assumptions and Decisions as they stood at round 1.
   scope?: string;
   deferrals?: (ReviewDeferral & Pick<ReviewFinding, 'severity' | 'location' | 'problem'>)[];
+  // In a re-review, what became of each of the preceding round's findings.
+  outcomes?: FindingOutcome[];
   report?: string;
 }
 

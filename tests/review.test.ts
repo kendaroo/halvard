@@ -153,8 +153,30 @@ test('the other harness reviews, with the model its settings name', async (t) =>
   assert.equal(args[args.indexOf('--model') + 1], 'opus');
   assert.match(
     readFileSync(join(task.workspace, 'claude-review-round1.md'), 'utf8'),
-    /Author: codex\. Model: opus\./,
+    /Author: codex\. Model: opus, effort high\./,
   );
+});
+
+test('both reviewers run at the same explicit effort unless settings name one', async (t) => {
+  for (const [author, reviewers, flag, expected] of [
+    ['codex', {}, '--effort', 'high'],
+    ['claude', {}, '-c', 'model_reasoning_effort="high"'],
+    ['codex', { claude: { effort: 'xhigh' } }, '--effort', 'xhigh'],
+    ['claude', { codex: { effort: 'low' } }, '-c', 'model_reasoning_effort="low"'],
+  ] as const) {
+    await t.test(`${author} with ${JSON.stringify(reviewers)}`, async (t) => {
+      const root = fixture(t, { reviewers });
+      const task = start(root, author);
+      const log = fakeReviewers(t);
+      writeFileSync(join(root, 'source.txt'), 'implementation change');
+      const result = await runReview(root, task.task, { author, round: 1 });
+      const { args } = JSON.parse(readFileSync(log, 'utf8')) as { args: string[] };
+      const values = args.flatMap((arg, i) => (args[i - 1] === flag ? [arg] : []));
+      assert.ok(values.includes(expected), JSON.stringify(args));
+      assert.equal(result.effort, expected.replace(/^.*="(.*)"$/, '$1'));
+    });
+  }
+  assert.throws(() => flowConfig({ reviewers: { claude: { effort: 'max' } } }), /effort/);
 });
 
 test('when the other harness does not answer, a fresh session of the author reviews', async (t) => {
@@ -249,6 +271,9 @@ test('reviewer settings keep only a model, and a project setting replaces a pers
     }).reviewers,
     { claude: {}, codex: { model: 'x' } },
   );
+  assert.deepEqual(flowConfig({ reviewers: { codex: { effort: 'xhigh' } } }).reviewers, {
+    codex: { effort: 'xhigh' },
+  });
   for (const reviewers of [{ claude: { model: '-o' } }, { codex: 'fast' }, { claude: null }]) {
     assert.throws(() => flowConfig({ reviewers }), /reviewer/);
   }
@@ -1311,4 +1336,37 @@ test('review snapshot adds related files and names those over the budget', (t) =
   assert.doesNotMatch(snapshot, /RELATED FILE big2\.ts/);
   assert.match(snapshot, /RELATED FILES NOT INCLUDED.*\["big2\.ts"\]/);
   assert.doesNotMatch(snapshot, /unrelated\.ts/);
+});
+
+test('a re-review records what became of each preceding finding', async (t) => {
+  const root = fixture(t);
+  const task = start(root);
+  const reviewer = scriptedReviewer(t);
+  writeFileSync(join(root, 'source.txt'), 'first attempt');
+  reviewer.returns('blocked', [
+    finding('blocking', 'Crash.'),
+    finding('blocking', 'Data loss.'),
+    finding('should-fix', 'Slow.'),
+  ]);
+  const first = await runReview(root, task.task, { author: 'codex', round: 1 });
+  assert.equal(first.outcomes, undefined);
+  defer(root, task.task, [
+    { finding: 'round1#3', approvedBy: 'Andranik', reason: 'Disputed; no repro.' },
+  ]);
+  writeFileSync(join(root, 'source.txt'), 'second attempt');
+  // Round 1's first finding is fixed, the second cited as still open (in a padded form),
+  // the third deferred.
+  reviewer.returns('blocked', [
+    { ...finding('blocking', 'Data loss.'), previous: 'round01#02' },
+    { ...finding('should-fix', 'Slow.'), deferral: 'round1#3' },
+  ]);
+  const second = await runReview(root, task.task, { author: 'codex', round: 2 });
+  const expected = [
+    { finding: 'round1#1', severity: 'blocking', outcome: 'fixed' },
+    { finding: 'round1#2', severity: 'blocking', outcome: 'unresolved' },
+    { finding: 'round1#3', severity: 'should-fix', outcome: 'deferred' },
+  ];
+  assert.deepEqual(second.outcomes, expected);
+  const events = readEvents(eventFile(repoLogDirectory(root), basename(task.task, '.md')));
+  assert.deepEqual(events.filter((e) => e.kind === 'review').at(-1)!.outcomes, expected);
 });

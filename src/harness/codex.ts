@@ -100,6 +100,7 @@ export const codex: Driver = {
       '-o',
       output,
       ...(settings.model ? ['--model', settings.model] : []),
+      ...(settings.effort ? ['-c', `model_reasoning_effort="${settings.effort}"`] : []),
       '-',
     ],
     result: (_stdout, output) => ({ text: readFileSync(output, 'utf8'), models: [] }),

@@ -1,6 +1,7 @@
 import type {
   Project,
   Task,
+  FindingOutcome,
   ReviewFinding,
   ReviewRecord,
   ReviewVerdict,
@@ -53,6 +54,8 @@ export function headlessReviewer(author: Harness, preceding?: Harness, check = a
   const other = otherHarness(author);
   return check(other) ? other : author;
 }
+
+const DEFAULT_EFFORT = 'high';
 
 // The tests, importers and imports of the changed files that go into the prompt in full.
 const RELATED_BUDGET = 1024 * 1024;
@@ -371,6 +374,29 @@ export function settleRereview(
   return settleVerdict({ ...verdict, findings });
 }
 
+// What became of each preceding finding, judged by this round: deferred when the user
+// approved a deferral for it, unresolved when the reviewer cites it, otherwise fixed.
+export function findingOutcomes(
+  preceding: ReviewRecord,
+  verdict: ReviewVerdict,
+  deferrals: NonNullable<ReviewRecord['deferrals']>,
+): FindingOutcome[] {
+  const id = (citation: string) => {
+    const [, round, position] = /^round(\d+)#(\d+)$/.exec(citation) ?? [];
+    return round ? `round${Number(round)}#${Number(position)}` : citation;
+  };
+  const cited = new Set(verdict.findings.flatMap((f) => (f.previous ? [id(f.previous)] : [])));
+  const deferred = new Set(deferrals.map((d) => id(d.finding)));
+  return preceding.findings.map((finding, index) => {
+    const name = `round${preceding.round}#${index + 1}`;
+    return {
+      finding: name,
+      severity: finding.severity,
+      outcome: deferred.has(name) ? 'deferred' : cited.has(name) ? 'unresolved' : 'fixed',
+    };
+  });
+}
+
 export function parseVerdict(
   text: string,
   deferrals: (Pick<ReviewFinding, 'severity' | 'location' | 'problem'> & {
@@ -668,7 +694,12 @@ export async function runReview(
         )?.reviewer as Harness | undefined),
   );
   const chosen: Harness = pane ? (reviewer as Harness) : headlessReviewer(author, recordedReviewer);
-  const settings: ReviewerSettings = config.workflow.reviewers[chosen] ?? {};
+  // Both harnesses review at the same effort unless the user sets one, so the depth of a
+  // review does not depend on which harness ran it.
+  const settings: ReviewerSettings = {
+    effort: DEFAULT_EFFORT,
+    ...config.workflow.reviewers[chosen],
+  };
   const fallback = !pane && chosen === author;
   const { previous, earlier, deferrals } = await withState(root, key, (state) => {
     if (state.running) {
@@ -748,7 +779,7 @@ export async function runReview(
       writeFileSync(input, prompt, { mode: 0o600, flag: 'wx' });
       const command = reviewCommand(chosen, settings, output, input, root);
       process.stderr.write(
-        `workflow: independent review ${round} with ${chosen}${fallback ? ` (fallback: ${otherHarness(author)} did not answer)` : ''}; model ${settings.model ?? 'harness default'}\n`,
+        `workflow: independent review ${round} with ${chosen}${fallback ? ` (fallback: ${otherHarness(author)} did not answer)` : ''}; model ${settings.model ?? 'harness default'}, effort ${settings.effort}\n`,
       );
       await withState(root, key, (state) => {
         if (state.running?.id !== run) throw new Error('review state changed');
@@ -780,6 +811,7 @@ export async function runReview(
     if (fingerprint(root) !== before) {
       throw new Error('tree changed during independent review; no receipt recorded');
     }
+    const outcomes = previous ? findingOutcomes(previous, verdict, deferrals) : undefined;
     const record = {
       reviewer: chosen,
       model: pane
@@ -789,6 +821,7 @@ export async function runReview(
           : (settings.model ?? 'harness default'),
       authorization: round > 2 ? exception!.reason : null,
       requestedModel: pane ? 'pane session' : (settings.model ?? 'harness default'),
+      effort: pane ? 'pane session' : settings.effort!,
       // A self review is a fresh, read-only session, used only when the other harness is down.
       transport: pane ? 'pane' : fallback ? 'self-fallback' : 'cli',
       author,
@@ -800,6 +833,7 @@ export async function runReview(
       scope,
       ...verdict,
       deferrals,
+      ...(outcomes ? { outcomes } : {}),
     };
     const dir = stateDirectory(root);
     const report = join(dir, `${key}-${run}.review.json`);
@@ -820,7 +854,7 @@ export async function runReview(
     const summary = join(workspace, `.${run}.tmp`);
     writeFileSync(
       summary,
-      `# Review round ${round} by ${chosen}${fallback ? ' (self-review fallback)' : ''}\n\nVerdict: ${verdict.verdict}. Author: ${author}. Model: ${record.model}. Tree: ${before}.\n\n## Standards\n\n${verdict.standards}\n\n## Spec\n\n${verdict.spec}\n\n## Findings\n\n${findings}\n${deferredNotes}`,
+      `# Review round ${round} by ${chosen}${fallback ? ' (self-review fallback)' : ''}\n\nVerdict: ${verdict.verdict}. Author: ${author}. Model: ${record.model}, effort ${record.effort}. Tree: ${before}.\n\n## Standards\n\n${verdict.standards}\n\n## Spec\n\n${verdict.spec}\n\n## Findings\n\n${findings}\n${deferredNotes}`,
       { mode: 0o600, flag: 'wx' },
     );
     renameSync(summary, join(workspace, `${chosen}-review-round${round}.md`));
@@ -847,6 +881,7 @@ export async function runReview(
       round,
       verdict: verdict.verdict,
       findings: verdict.findings.map((f) => ({ severity: f.severity, location: f.location })),
+      ...(outcomes ? { outcomes } : {}),
     });
     return { ...record, report };
   } finally {

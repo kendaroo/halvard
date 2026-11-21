@@ -34,7 +34,7 @@ An unknown key, an invalid value or unreadable state makes the guard deny rather
 | `baseBranch` | `main` |
 | `featurePrefix`, `fixPrefix` | `feature/`, `fix/` |
 | `requireReview` | `true` |
-| `reviewers` | `{}`: each harness on its default model |
+| `reviewers` | `{}`: each harness on its default model, at effort `high` |
 | `reviewTimeout` | `900` seconds, from 1 to 3600 |
 | `reviewContext`, `reviewExclude` | Empty pattern lists |
 | `reviewExceptions` | Empty, see [Review exceptions](#review-exceptions) |
@@ -43,10 +43,10 @@ An unknown key, an invalid value or unreadable state makes the guard deny rather
 
 The other harness reviews: Codex reviews Claude Code's work and Claude Code reviews Codex's. When the other harness does not answer `<cli> --version`, the runner falls back to a fresh, read-only session of the author's own harness, and the review record and summary say so. Every round after the first keeps the reviewer of the round before it. A review in a [team](#team) pane is never the author's.
 
-`reviewers` sets only the model each harness reviews with:
+`reviewers` sets only the model and the reasoning effort each harness reviews with. The effort is `low`, `medium`, `high` or `xhigh`; without one, both harnesses review at `high`, so a review's depth does not depend on which harness ran it. Claude gets `--effort`, Codex `model_reasoning_effort`, and the record and round summary name the effort used.
 
 ```json
-{"workflow": {"reviewers": {"claude": {"model": "opus"}, "codex": {}}}}
+{"workflow": {"reviewers": {"claude": {"model": "opus"}, "codex": {"effort": "xhigh"}}}}
 ```
 
 The reviewer runs in the repository with read-only access, so it can check a claim against the code: a Claude review gets only Read, Grep and Glob in restricted mode, which confines them to the repository and ignores settings files; a Codex review runs in its read-only sandbox with web search off. Neither can write, run a command that changes anything, or reach the network. Two harnesses can run the same model family, so a different harness does not guarantee a different model. Run `doctor --author claude` to see who reviews on this machine. `requireReview: false` drops the review requirement, but the gate still has to pass.
@@ -198,7 +198,7 @@ Only `~/.halvard/workspace` belongs in a harness sandbox grant. The guard denies
 
 ### Run log
 
-The hook and the `gate`, `review` and `task-*` commands append one JSON line per event to `~/.halvard/logs/<repo>/<task>/events.jsonl` while a task's branch is checked out, and to `~/.halvard/logs/<repo>/events.jsonl` otherwise. Events are `session` (a session started), `deny` and `ask` (the guard's decision and reason), `approval`, `gate` (passed or not, with the reason and seconds), `review` (reviewer, round, verdict and finding severities), `skill` (the name of a skill a finished tool call loaded, through Claude's Skill tool or a read of its `SKILL.md`), `task-start`, `task-handoff` and `task-done`, and `journal-offer` (the hook told the agent to journal a milestone). Each names the time, harness, session key, branch, task and mode: `solo`, or `team` for a task started with `task-start --team`. The session key is a digest; the harness's session id, prompts, commands and file contents are never written. A hook error is logged as a denial with the reason `hook error`, and a denial from a workflow extension with the reason `workflow extension`, because their own messages can quote paths or commands. A log that cannot be written never changes a decision. `retro-events` reads it. A factory run keeps its own event log in its job folder. Logs are kept until you delete them.
+The hook and the `gate`, `review` and `task-*` commands append one JSON line per event to `~/.halvard/logs/<repo>/<task>/events.jsonl` while a task's branch is checked out, and to `~/.halvard/logs/<repo>/events.jsonl` otherwise. Events are `session` (a session started), `deny` and `ask` (the guard's decision and reason), `approval`, `gate` (passed or not, with the reason and seconds), `review` (reviewer, round, verdict and finding severities; a re-review adds `outcomes`, what became of each preceding finding: `fixed`, `unresolved` or `deferred`), `skill` (the name of a skill a finished tool call loaded, through Claude's Skill tool or a read of its `SKILL.md`), `task-start`, `task-handoff` and `task-done`, and `journal-offer` (the hook told the agent to journal a milestone). Each names the time, harness, session key, branch, task and mode: `solo`, or `team` for a task started with `task-start --team`. The session key is a digest; the harness's session id, prompts, commands and file contents are never written. A hook error is logged as a denial with the reason `hook error`, and a denial from a workflow extension with the reason `workflow extension`, because their own messages can quote paths or commands. A log that cannot be written never changes a decision. `retro-events` reads it. A factory run keeps its own event log in its job folder. Logs are kept until you delete them.
 
 ### Metrics
 
@@ -210,7 +210,7 @@ node <plugin-root>/bin/halvard.ts metrics --mode team --since 30
 node <plugin-root>/bin/halvard.ts metrics --snapshot       # also saves ~/.halvard/metrics/<repo>-<hash>-<mode>-<time>.json
 ```
 
-It prints tasks started and done by mode (with `--since`, the tasks that started in the window, with their real first gate and review), the first gate pass rate, the first-round review block rate and re-review rate, and the guard's denials and asks by reason. For each ask reason, `approvedRate` is the share the same session's next approval answered. A rule whose asks you nearly always approve is friction; a rule that never appears may no longer be needed. `hookErrors` counts tool calls the hook blocked with an error. Denials on a branch without a task count for every mode.
+It prints tasks started and done by mode (with `--since`, the tasks that started in the window, with their real first gate and review), the first gate pass rate, the first-round review block rate and re-review rate, `review.findings` (per reviewer and severity, how many findings the next round found fixed, unresolved or deferred, and `fixedRate`; findings of a passing round are never re-reviewed and do not count), and the guard's denials and asks by reason. For each ask reason, `approvedRate` is the share the same session's next approval answered. A rule whose asks you nearly always approve is friction; a rule that never appears may no longer be needed. `hookErrors` counts tool calls the hook blocked with an error. Denials on a branch without a task count for every mode.
 
 ## Extensions
 

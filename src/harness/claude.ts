@@ -63,6 +63,7 @@ export const claude: Driver = {
       '{"disableAllHooks":true}',
       '--no-session-persistence',
       ...(settings.model ? ['--model', settings.model] : []),
+      ...(settings.effort ? ['--effort', settings.effort] : []),
       'Review the supplied evidence and return only the requested JSON verdict.',
     ],
     result: (stdout) => {
