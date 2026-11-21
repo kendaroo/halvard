@@ -27,6 +27,7 @@ import { headlessReviewer } from '../src/workflow/review.ts';
 import { handoffTask, readTask, taskWorkspace } from '../src/workflow/tasks.ts';
 import {
   parseVerdict,
+  settleVerdict,
   runReview as rawReview,
   reviewSnapshot,
   hasReview,
@@ -105,7 +106,10 @@ test('a re-review receives the preceding findings and the first review does not'
   const input = () => (JSON.parse(readFileSync(log, 'utf8')) as { input: string }).input;
   await runReview(root, task.task, { author: 'codex', reviewer: 'claude', round: 1 });
   const first = input();
-  assert.match(first, /Report every finding you can establish/);
+  assert.doesNotMatch(first, /Report every finding/);
+  assert.match(first, /Review only what this diff introduces or makes worse/);
+  assert.match(first, /starts with "Pre-existing:"/);
+  assert.match(first, /name the file or symbol you needed/);
   assert.match(first, /only access to the repository/);
   assert.doesNotMatch(first, /PREVIOUS FINDINGS/);
   await runReview(root, task.task, { author: 'codex', reviewer: 'claude', round: 2 });
@@ -482,7 +486,16 @@ test('self-review, wrong author, re-review first, and contradictory verdicts fai
           verdict: 'pass',
           standards: 'rules',
           spec: 'spec',
-          findings: [{ severity: 'blocking', location: 'x:1', problem: 'bug', suggestion: 'fix' }],
+          findings: [
+            {
+              severity: 'blocking',
+              location: 'x:1',
+              problem: 'bug',
+              trigger: 'any input',
+              introduced: true,
+              suggestion: 'fix',
+            },
+          ],
         }),
       ),
     /unresolved/,
@@ -515,7 +528,7 @@ process.stdin.on('end', () => {
   );
   chmodSync(join(dir, 'claude'), 0o755);
   return {
-    returns: (verdict: string, findings: Record<string, string>[]) =>
+    returns: (verdict: string, findings: Record<string, unknown>[]) =>
       writeFileSync(
         join(dir, 'verdict.json'),
         JSON.stringify({ verdict, standards: 'Walked the rules.', spec: 'Checked.', findings }),
@@ -535,6 +548,8 @@ const finding = (severity: string, problem: string) => ({
   severity,
   location: 'source.txt:1',
   problem,
+  trigger: 'Run it on the fixture; line 1 returns the wrong value.',
+  introduced: true,
   suggestion: 'Fix it.',
 });
 
@@ -629,6 +644,39 @@ test('changed lines are the lines a round added; a change without one counts in 
   assert.deepEqual({ ...changedLines(null, { 'a.ts': lines('x') }, ['a.ts']) }, { 'a.ts': null });
 });
 
+test('a blocking finding without a trigger, or not introduced by the diff, is recorded as should-fix', () => {
+  const settle = (extra: Record<string, unknown>) =>
+    settleVerdict(
+      parseVerdict(
+        JSON.stringify({
+          verdict: 'blocked',
+          standards: 'Checked.',
+          spec: 'Checked.',
+          findings: [{ ...finding('blocking', 'Crash.'), ...extra }],
+        }),
+      ),
+    );
+  const proven = settle({});
+  assert.equal(proven.verdict, 'blocked');
+  assert.equal(proven.findings[0]!.severity, 'blocking');
+  assert.equal(proven.findings[0]!.downgraded, undefined);
+  for (const [extra, reason] of [
+    [{ trigger: undefined }, 'no trigger'],
+    [{ trigger: '  ' }, 'no trigger'],
+    [{ introduced: false }, 'not introduced by this diff'],
+    [{ introduced: undefined }, 'not introduced by this diff'],
+  ] as const) {
+    const settled = settle(extra);
+    assert.equal(settled.verdict, 'pass', JSON.stringify(extra));
+    assert.equal(settled.findings[0]!.severity, 'should-fix');
+    assert.equal(settled.findings[0]!.downgraded, reason);
+  }
+  // Only the runner downgrades: a reviewer's own field is dropped.
+  assert.equal(settle({ downgraded: 'no trigger' }).findings[0]!.downgraded, undefined);
+  assert.throws(() => settle({ trigger: 3 }), /trigger must be a string/);
+  assert.throws(() => settle({ introduced: 'yes' }), /introduced must be true or false/);
+});
+
 test('a first round with only should-fix findings passes', async (t) => {
   const root = fixture(t);
   const task = start(root);
@@ -689,7 +737,7 @@ test('a re-review keeps cited findings at their recorded severity and blocking r
     [7, /invalid form/],
   ] as const) {
     reviewer.returns('blocked', [
-      { ...finding('blocking', 'Leaks a handle.'), previous } as unknown as Record<string, string>,
+      { ...finding('blocking', 'Leaks a handle.'), previous } as unknown as Record<string, unknown>,
     ]);
     await assert.rejects(runReview(root, task.task, { ...args, round: 2 }), error);
   }

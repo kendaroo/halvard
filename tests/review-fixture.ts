@@ -65,7 +65,7 @@ process.stdin.on('end', () => {
  const name = path.basename(process.argv[1]), args = process.argv.slice(2);
  if (args[0] === '--version') return;
  fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({name,args,input,cwd:process.cwd()}));
- const result = JSON.stringify({verdict:'${mode === 'blocked' ? 'blocked' : 'pass'}', standards:'Checked project rules and concrete source.',spec:'Checked the stated acceptance criteria.',findings:${mode === 'blocked' ? "[{severity:'blocking',location:'source.txt:1',problem:'Wrong behavior',suggestion:'Fix it'}]" : '[]'}});
+ const result = JSON.stringify({verdict:'${mode === 'blocked' ? 'blocked' : 'pass'}', standards:'Checked project rules and concrete source.',spec:'Checked the stated acceptance criteria.',findings:${mode === 'blocked' ? "[{severity:'blocking',location:'source.txt:1',problem:'Wrong behavior',trigger:'Read source.txt; line 1 is wrong',introduced:true,suggestion:'Fix it'}]" : '[]'}});
  ${mode === 'timeout' ? 'setInterval(() => {}, 1000); return;' : ''}
  ${mode === 'mutate' ? "const root = input.match(/MUTATE_ROOT=(.+)/)[1]; fs.writeFileSync(path.join(root,'source.txt'),'outside edit');" : ''}
  if (name === 'codex') fs.writeFileSync(args[args.indexOf('-o')+1], result);

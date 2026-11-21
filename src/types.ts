@@ -182,6 +182,13 @@ export interface ReviewFinding {
   location: string;
   problem: string;
   suggestion: string;
+  // The input or steps, the line that mishandles them and the wrong result. A blocking
+  // finding without one is recorded as should-fix.
+  trigger?: string;
+  // Whether this diff introduced the problem or made it worse.
+  introduced?: boolean;
+  // Set by the runner when it recorded a blocking finding as should-fix, with the reason.
+  downgraded?: string;
   deferral?: string;
   // In a re-review, the preceding finding this one repeats, as round<N>#<position>.
   previous?: string;
