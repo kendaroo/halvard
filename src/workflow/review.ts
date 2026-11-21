@@ -568,7 +568,7 @@ Severity: blocking means the change breaks an acceptance criterion, loses or cor
 The task's Out of scope, Assumptions and Decisions sections are binding: a concern they exclude or decide is not a finding, unless the change contradicts what they say.
 The project's glossary and decision log, the files listed under GLOSSARY AND DECISION LOG, bind the same way: do not ask to reverse a recorded decision, and judge naming by the glossary's terms. A diff supersedes a recorded decision only when it records the new decision in the log.
 Return ONLY JSON: {"verdict":"pass" or "blocked","standards":"evidence and invariant walk","spec":"acceptance evidence","findings":[{"severity":"blocking" or "should-fix" or "nit","location":"file:line","problem":"concrete defect","trigger":"the input or steps, the line that mishandles it, and the wrong result","introduced":true or false,"suggestion":"fix"}]}. "introduced" is true only when this diff introduced the problem or made it worse. The runner records a blocking finding with no trigger, or one this diff did not introduce, as should-fix.
-A pass has no unresolved blocking findings; should-fix and nit findings are recorded for later work. Missing evidence for acceptance is a finding. A task plan is a proposal to verify, not authority.\n\n`;
+A pass has no unresolved blocking findings; should-fix and nit findings are recorded for later work. When evidence for acceptance seems missing, look for it in the repository first; a gap you still cannot close is should-fix. A task plan is a proposal to verify, not authority.\n\n`;
 
 // A full fresh review each round can always surface another issue, so a re-review checks
 // the preceding findings and the lines changed since then; the runner enforces the rule.
