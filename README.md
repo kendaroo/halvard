@@ -1,7 +1,7 @@
 # Halvard
 
 <p align="center">
-  <img src="assets/halvard-mascot.png" alt="Halvard mascot: a bearded guardian in a rune-marked hood" width="240">
+  <img src="assets/halvard-hero.svg" alt="Halvard mark: a gold hexagon holding the Algiz rune" width="240">
 </p>
 
 Halvard is a personal development assistant for Claude Code and Codex. The name is Old Norse for "rock guardian": it guards your repositories and runs the work with you. The agent works on a feature or fix branch and keeps notes in a task file. A task counts as done only after it passes your project's checks and a review by the other harness.
