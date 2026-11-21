@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" viewBox="0 0 300 300" role="img" aria-label="Halvard mark: a gold hexagon holding the Algiz rune">
+  <defs>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feDropShadow dx="0" dy="0" stdDeviation="2" flood-color="#5cc8f0" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <circle cx="150" cy="150" r="149.5" fill="#0f1115" stroke="#d4a84b"/>
+  <circle cx="150" cy="150" r="136.5" fill="none" stroke="#2a2e36"/>
+  <g transform="translate(82.5 82.5) scale(5.625)" filter="url(#glow)">
+    <path d="M12 1.6 21.4 7v10L12 22.4 2.6 17V7Z" fill="none" stroke="#d4a84b" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M12 18V6.2M12 11.4 7.6 7M12 11.4 16.4 7" fill="none" stroke="#5cc8f0" stroke-width="1.8" stroke-linecap="round"/>
+  </g>
+</svg>
