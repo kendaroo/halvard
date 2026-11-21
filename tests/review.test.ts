@@ -93,6 +93,7 @@ for (const [author, reviewer] of [
         assert.equal(after('--sandbox'), 'read-only');
         assert.equal(after('--cd'), root);
         assert.ok(invocation.args.includes('web_search="disabled"'));
+        assert.ok(invocation.args.includes('mcp_servers={}'));
       }
       assert.equal(fingerprint(root), before);
       writeFileSync(join(root, 'source.txt'), 'changed after review');

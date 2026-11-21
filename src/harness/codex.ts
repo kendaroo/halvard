@@ -79,7 +79,7 @@ export const codex: Driver = {
   },
   review: {
     // Read-only sandbox in the repository: commands can read it but not write or reach the
-    // network, and web search is off.
+    // network. Web search is off, and no MCP server from a project config loads.
     command: ({ settings, output, root }) => [
       'codex',
       'exec',
@@ -89,6 +89,8 @@ export const codex: Driver = {
       'read-only',
       '-c',
       'web_search="disabled"',
+      '-c',
+      'mcp_servers={}',
       '--cd',
       root,
       '--ephemeral',
