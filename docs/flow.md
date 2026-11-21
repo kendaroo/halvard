@@ -27,7 +27,7 @@ flowchart TD
     build --> gate{"Gate passes?"}
     gate -- no --> build
     gate -- yes --> review{"Review by the other harness passes?"}
-    review -- "blocked, round 1" --> fix["Agent fixes once, reruns gate, asks for re-review"]
+    review -- "blocked, round 1" --> fix["Agent fixes once, each blocking finding from a test that fails on its trigger, reruns gate, asks for re-review"]
     fix --> review
     review -- "blocked again" --> more{"You allow another round with a reviewExceptions entry?"}
     more -- yes --> build

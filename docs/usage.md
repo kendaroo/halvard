@@ -39,7 +39,7 @@ Use the factory for a queue of well-understood tasks that need no conversation. 
 
 The engine is the hooks, the guard, the gate and the review runner. It enforces its rules in both harnesses and does not depend on the agent remembering them.
 
-Hooks run at session start, on each prompt, and before and after each tool call. The session-start hook injects the session key, the gate and review commands, the pane's role in a team, and the path to the `halvard` skill.
+Hooks run at session start, on each prompt, and before and after each tool call. The session-start hook injects the session key, the gate and review commands, the pane's role in a team, the glossary and decision log files, the project skills, and the path to the `halvard` skill.
 
 The guard keeps a few rules, listed in [configuration](configuration.md#the-guard): no edits or obvious shell writes on `main`, an ask before anything that commits, merges, pushes or publishes, an ask before edits to the workflow's own files, read-only plan mode, and team roles. Claude Code shows its own dialog for an ask. Codex cannot hold an operation for a hook's ask, so Halvard denies it and names a request: the agent calls Halvard's `halvard_request_approval` MCP tool, and Codex shows you a form with Approve once and Reject. Where Codex cannot show the form, send `approve halvard <request-id>` as a chat message instead. A request waits ten minutes; an approval then allows one retry within ten minutes.
 
