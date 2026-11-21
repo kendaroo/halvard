@@ -3,7 +3,7 @@ name: halvard-debug
 description: Reproduce and diagnose an application bug or performance regression before fixing its cause. Use for failures, incorrect behavior or unexplained slowness.
 ---
 
-Build a tight feedback loop for the exact symptom: failing test, HTTP request, CLI fixture, browser script or captured replay. Run it and observe failure before claiming a cause. A different nearby failure does not reproduce this bug.
+Read the glossary and decision-log entries session context lists for the area, so the model you debug against matches the project's. Then build a tight feedback loop for the exact symptom: failing test, HTTP request, CLI fixture, browser script or captured replay. Run it and observe failure before claiming a cause. A different nearby failure does not reproduce this bug.
 
 For a UI or runtime symptom, get the console and network evidence, or reproduce in the real runtime, before naming a cause. A spec that mocks the failing layer cannot reproduce the bug, and a dev build can hide errors the production build throws.
 

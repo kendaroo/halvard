@@ -37,6 +37,7 @@ export function flowConfig(input: unknown = {}): FlowConfig {
     reviewTimeout: 900,
     reviewExclude: [],
     reviewContext: [],
+    domainDocs: ['GLOSSARY.md', 'GLOSSARY-MAP.md', '**/GLOSSARY.md', 'docs/adr/**'],
     reviewExceptions: {},
     reviewDeferrals: {},
     stacks: null,
@@ -76,7 +77,7 @@ export function flowConfig(input: unknown = {}): FlowConfig {
   ) {
     throw new Error('stacks must be an absolute or ~/ directory path');
   }
-  for (const key of ['reviewExclude', 'reviewContext'] as const) {
+  for (const key of ['reviewExclude', 'reviewContext', 'domainDocs'] as const) {
     if (
       !Array.isArray(value[key]) ||
       value[key].some(

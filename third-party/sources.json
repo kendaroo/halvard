@@ -168,6 +168,41 @@
         "adaptedAs": [
           "tests/skills-frontmatter.test.ts"
         ]
+      },
+      {
+        "path": "skills/engineering/grill-with-docs/SKILL.md",
+        "sha256": "7de372c13488f1ee96cc11cd8907b56b6809cc93eef776eeddd37de6b6cbe3fe",
+        "adaptedAs": [
+          "halvard-grill"
+        ]
+      },
+      {
+        "path": "skills/productivity/grilling/SKILL.md",
+        "sha256": "a146842ed93ca43d833550fa9adf02e58cb63c83fea9d4b4522995b82242d4e2",
+        "adaptedAs": [
+          "halvard-grill"
+        ]
+      },
+      {
+        "path": "skills/engineering/domain-modeling/SKILL.md",
+        "sha256": "7b925d7b1e341a2eeae33ad68a8a8c0ab889a38ddd22a7598e4c240e5a7556a3",
+        "adaptedAs": [
+          "halvard-grill"
+        ]
+      },
+      {
+        "path": "skills/engineering/domain-modeling/GLOSSARY-FORMAT.md",
+        "sha256": "21dcc40cdec8e151a829b98ab1517c1867bc444e3665134a98c6983411996801",
+        "adaptedAs": [
+          "halvard-grill"
+        ]
+      },
+      {
+        "path": "skills/engineering/domain-modeling/ADR-FORMAT.md",
+        "sha256": "944c92aa790e8fbdc9199640b170979abb8a34ba8d0fe18c2a01a63bce140ca0",
+        "adaptedAs": [
+          "halvard-grill"
+        ]
       }
     ]
   },

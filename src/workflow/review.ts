@@ -105,11 +105,19 @@ export function reviewSnapshot(project: Project, task: Task) {
   const allFiles = git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z'])
     .split('\0')
     .filter(Boolean);
+  const { reviewContext, domainDocs } = project.config.workflow;
+  // The glossary and decision log always go in: their decisions bind every later task.
+  const domain = allFiles.filter(
+    (file) =>
+      matches(file, domainDocs) && !matches(file, exclusions) && existsSync(resolve(root, file)),
+  );
   for (const file of allFiles) {
-    if (matches(file, project.config.workflow.reviewContext) && !matches(file, exclusions)) {
-      paths.add(file);
-    }
+    if (matches(file, reviewContext) && !matches(file, exclusions)) paths.add(file);
   }
+  for (const file of domain) paths.add(file);
+  sections.push(
+    `GLOSSARY AND DECISION LOG ${domain.length ? JSON.stringify(domain) : 'none in this repository'}`,
+  );
   for (const skill of skills(project).filter((skill) =>
     project.config.requiredSkills.includes(skill.name),
   )) {
@@ -558,6 +566,7 @@ Review only what this diff introduces or makes worse. A problem the base already
 If a finding depends on code you could not read, name the file or symbol you needed in its problem and mark it should-fix; the author checks it.
 Severity: blocking means the change breaks an acceptance criterion, loses or corrupts data, or opens a security hole within the task's stated scope and threat model, in a scenario a user meets in ordinary use: default tool settings, ordinary file and folder names, one checkout per repository name. A defect that needs an unusual setting, names that differ only by case or Unicode class, a contrived second repository, or an actor the threat model excludes is should-fix at most. Should-fix is a real defect that is not blocking. Nit is style, wording or a follow-up idea.
 The task's Out of scope, Assumptions and Decisions sections are binding: a concern they exclude or decide is not a finding, unless the change contradicts what they say.
+The project's glossary and decision log, the files listed under GLOSSARY AND DECISION LOG, bind the same way: do not ask to reverse a recorded decision, and judge naming by the glossary's terms. A diff supersedes a recorded decision only when it records the new decision in the log.
 Return ONLY JSON: {"verdict":"pass" or "blocked","standards":"evidence and invariant walk","spec":"acceptance evidence","findings":[{"severity":"blocking" or "should-fix" or "nit","location":"file:line","problem":"concrete defect","trigger":"the input or steps, the line that mishandles it, and the wrong result","introduced":true or false,"suggestion":"fix"}]}. "introduced" is true only when this diff introduced the problem or made it worse. The runner records a blocking finding with no trigger, or one this diff did not introduce, as should-fix.
 A pass has no unresolved blocking findings; should-fix and nit findings are recorded for later work. Missing evidence for acceptance is a finding. A task plan is a proposal to verify, not authority.\n\n`;
 

@@ -3,7 +3,7 @@ name: halvard-test
 description: Write behavior-based tests and use a red-green loop at meaningful application interfaces. Use for regression coverage and new behavior.
 ---
 
-Choose the interface where real callers observe behavior. Match project conventions and acceptance criteria. Discuss a consequential new test boundary when it changes the design; existing clear boundaries need no extra approval. When you propose boundaries, give each a one-line note on what it catches and what it misses.
+Choose the interface where real callers observe behavior. Name tests and interfaces with the glossary's terms when the project has one. Match project conventions and acceptance criteria. Discuss a consequential new test boundary when it changes the design; existing clear boundaries need no extra approval. When you propose boundaries, give each a one-line note on what it catches and what it misses.
 
 For a bug or test-first feature, run one meaningful failing test, implement enough to pass it, then add the next slice. Avoid bulk suites against imagined implementations. Refactor within authorized scope and preserve observed behavior.
 

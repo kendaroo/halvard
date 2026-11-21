@@ -1188,6 +1188,47 @@ test('review context includes unchanged dependencies and required project skills
   assert.match(snapshot!, /Check actual acceptance evidence/);
 });
 
+test('the glossary and decision log always reach the reviewer', (t) => {
+  const root = fixture(t, {
+    domainDocs: ['GLOSSARY.md', 'docs/decisions.md', 'docs/private.md'],
+    reviewExclude: ['docs/private.md'],
+  });
+  mkdirSync(join(root, 'docs'), { recursive: true });
+  writeFileSync(join(root, 'GLOSSARY.md'), '**Vault**:\nThe Git folder of task notes.\n');
+  writeFileSync(join(root, 'docs/decisions.md'), 'Push only to origin.\n');
+  writeFileSync(join(root, 'docs/private.md'), 'Excluded note.\n');
+  git(root, ['add', '.']);
+  git(root, ['-c', 'user.name=F', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'docs']);
+  const created = start(root);
+  const snapshot = reviewSnapshot(loadProject(root), readTask(loadProject(root), created.task));
+  assert.match(snapshot!, /GLOSSARY AND DECISION LOG \["GLOSSARY.md","docs\/decisions.md"\]/);
+  assert.match(snapshot!, /FILE GLOSSARY.md\n\*\*Vault\*\*/);
+  assert.match(snapshot!, /FILE docs\/decisions.md\nPush only to origin/);
+  assert.doesNotMatch(snapshot!, /Excluded note/);
+});
+
+test('without a glossary or decision log the reviewer is told there is none', (t) => {
+  const root = fixture(t);
+  const created = start(root);
+  const snapshot = reviewSnapshot(loadProject(root), readTask(loadProject(root), created.task));
+  assert.match(snapshot!, /GLOSSARY AND DECISION LOG none in this repository/);
+});
+
+test('domainDocs defaults to the glossary and docs/adr and takes only repo-relative patterns', () => {
+  assert.deepEqual(flowConfig({}).domainDocs, [
+    'GLOSSARY.md',
+    'GLOSSARY-MAP.md',
+    '**/GLOSSARY.md',
+    'docs/adr/**',
+  ]);
+  assert.deepEqual(flowConfig({ domainDocs: ['docs/decisions.md'] }).domainDocs, [
+    'docs/decisions.md',
+  ]);
+  for (const domainDocs of [['/etc/decisions.md'], ['../decisions.md'], [''], 'GLOSSARY.md']) {
+    assert.throws(() => flowConfig({ domainDocs }), /domainDocs/);
+  }
+});
+
 test('review survives native pre/post hooks', async (t) => {
   fakeReviewers(t);
   for (const author of ['codex', 'claude']) {
