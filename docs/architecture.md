@@ -20,13 +20,13 @@ flowchart LR
     harness -- "hook on every session start, prompt and tool call" --> halvard
     halvard -- "fingerprints, commits in the factory" --> repo
     halvard -- "starts" --> headless
-    headless -- "hooks too" --> halvard
+    headless -- "hooks too, in factory runs" --> halvard
     halvard -- "reads and writes" --> home
     halvard -- "pushes, gh pr create --draft" --> github
     harness -- "runs in a pane of" --> herdr
 ```
 
-Halvard never calls a model API itself. The harnesses do, for authors and reviewers alike.
+Halvard never calls a model API itself. The harnesses do, for authors and reviewers alike. A headless review cannot write: Claude gets only read tools and Codex its read-only sandbox, and the runner refuses a receipt when the tree changed during the review.
 
 ## Source layout
 
@@ -38,10 +38,11 @@ Node runs the TypeScript directly; there is no build step.
 | `bin/halvard.ts` | The CLI: task-start, gate, review, task-done, team, factory, journal and the other commands. |
 | `bin/approval-mcp.ts` | The stdio MCP server that shows Codex's approval form. |
 | `src/types.ts` | Shared contracts. |
+| `src/cli.ts`, `src/plugin.ts` | The CLI grammar the runner and the hook share, and the plugin root. |
 | `src/harness/` | One driver per harness: hook input and output, the headless command for a review or factory run, and transcript reading. `index.ts` lists the two. |
-| `src/hook/` | `handle.ts` gathers facts and owns state; `guard.ts` turns facts into allow, ask or deny; `shell.ts` reads shell commands; `tools.ts` maps each tool call to an action; `approval*.ts` hold Codex approval requests; `context.ts` writes the session-start context. |
+| `src/hook/` | `handle.ts` gathers facts and owns state; `guard.ts` turns facts into allow, ask or deny; `shell.ts` reads shell commands; `tools.ts` maps each tool call to an action; `approval.ts` holds approval requests and `approval-mcp.ts` Codex's approval form; `context.ts` writes the session-start context. |
 | `src/project/` | `.halvard.json` and `personal.json` parsing, repository paths and the `~/.halvard` layout. |
-| `src/workflow/` | Task files, the gate and its receipts, the review runner, the done check, team settings and the run log. |
+| `src/workflow/` | Task files, the gate and its receipts, the review runner and the related files it sends, the done check, team settings and the run log. |
 | `src/factory/` | The backlog, job store and locks, prompts, and the runner that plans, builds, reviews and ships each job. |
 | `src/setup/` | `halvard-setup`, `halvard-bootstrap` and `doctor`. |
 | `src/extras/` | Journal, history cleanup, retro and metrics. |
@@ -50,7 +51,7 @@ Node runs the TypeScript directly; there is no build step.
 | `hooks/`, `.claude-plugin/`, `.codex-plugin/` | Plugin manifests and hook registrations. |
 | `herdr-app/` | The Herdr layout and the mods behind "Summon the hall". |
 
-Imports point down: harness drivers know only themselves and `src/types.ts`; `src/project` knows only itself; the hook never imports the factory or setup; only the factory and entry points import `src/factory`. `tests/layers.test.ts` enforces these rules.
+Imports point down: harness drivers know only themselves and `src/types.ts`; `src/project` knows only itself, `src/types.ts` and `src/plugin.ts`; only entry points import `src/hook/handle.ts`; the hook never imports the factory or setup; only the factory and entry points import `src/factory`; and there are no import cycles. `tests/layers.test.ts` enforces these rules.
 
 ## One tool call
 
