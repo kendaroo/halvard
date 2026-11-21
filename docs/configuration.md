@@ -41,7 +41,7 @@ An unknown key, an invalid value or unreadable state makes the guard deny rather
 | `reviewDeferrals` | Empty, see [Review deferrals](#review-deferrals) |
 | `stacks` | `null`. An absolute or `~/` path to a local clone of your [stack records](stacks.md) |
 
-The other harness reviews: Codex reviews Claude Code's work and Claude Code reviews Codex's. When the other harness does not answer `<cli> --version`, the runner falls back to a fresh, tool-less session of the author's own harness, and the review record and summary say so. Every round after the first keeps the reviewer of the round before it. A review in a [team](#team) pane is never the author's.
+The other harness reviews: Codex reviews Claude Code's work and Claude Code reviews Codex's. When the other harness does not answer `<cli> --version`, the runner falls back to a fresh, read-only session of the author's own harness, and the review record and summary say so. Every round after the first keeps the reviewer of the round before it. A review in a [team](#team) pane is never the author's.
 
 `reviewers` sets only the model each harness reviews with:
 
@@ -49,9 +49,9 @@ The other harness reviews: Codex reviews Claude Code's work and Claude Code revi
 {"workflow": {"reviewers": {"claude": {"model": "opus"}, "codex": {}}}}
 ```
 
-A Claude review runs with no tools; a Codex review runs in its read-only sandbox in a scratch folder. Two harnesses can run the same model family, so a different harness does not guarantee a different model. Run `doctor --author claude` to see who reviews on this machine. `requireReview: false` drops the review requirement, but the gate still has to pass.
+The reviewer runs in the repository with read-only access, so it can check a claim against the code: a Claude review gets only Read, Grep and Glob in restricted mode, which confines them to the repository and ignores settings files; a Codex review runs in its read-only sandbox with web search off. Neither can write, run a command that changes anything, or reach the network. Two harnesses can run the same model family, so a different harness does not guarantee a different model. Run `doctor --author claude` to see who reviews on this machine. `requireReview: false` drops the review requirement, but the gate still has to pass.
 
-`reviewContext` adds unchanged files the reviewer needs to understand the change. `reviewExclude` keeps generated files out of what the reviewer sees but leaves them in the tree fingerprint, so the reviewer never approves a file it did not read.
+Besides the diff and the changed files, the prompt holds their tests, the files that import them and the files they import, one hop over TypeScript, JavaScript and Go import lines, up to 1 MiB; related files past that are named, and the reviewer reads them from the repository. `reviewContext` adds other unchanged files the reviewer needs, such as docs and skills. `reviewExclude` keeps generated files out of what the reviewer sees but leaves them in the tree fingerprint, so the reviewer never approves a file it did not read.
 
 ### Review wrapper
 

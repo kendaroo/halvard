@@ -34,7 +34,7 @@ The fingerprint covers tracked and non-ignored files, file modes, symlink target
 
 ## The review fell back to the author's harness
 
-The other harness did not answer `--version`, so a fresh, tool-less session of the author reviewed. Install and log in to the other harness for a cross-harness review. A re-review keeps the first round's reviewer, so start a new task cycle with `task-handoff` only if you need to change it.
+The other harness did not answer `--version`, so a fresh, read-only session of the author reviewed. Install and log in to the other harness for a cross-harness review. A re-review keeps the first round's reviewer, so start a new task cycle with `task-handoff` only if you need to change it.
 
 ## A review stopped but still says it is running
 

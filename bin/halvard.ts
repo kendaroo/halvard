@@ -17,7 +17,7 @@ const help = `halvard commands (<harness> is claude or codex):
   task-handoff <task-file> --author <harness>
   review <task-file> --author <harness> --round <number> --gate-session <session-key>
                                     Independent review by the other harness, or a fresh
-                                    tool-less session of the author's when it does not answer
+                                    read-only session of the author's when it does not answer
   review <task-file> --author <harness> --reviewer <harness> --round <number> --gate-session <session-key> --pane
                                     Record the reviewer pane's reviewer-verdict-round<N>.json
   doctor [--author <harness>]      Diagnose configuration and install drift
