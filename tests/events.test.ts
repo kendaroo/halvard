@@ -183,8 +183,19 @@ test('a task run logs its start, mode, gate and denials in the task log', async 
   assert.equal(events[1]!.passed, true);
   assert.equal(events[1]!.session, key);
 
+  writeEvent(root, 'review', {
+    harness: 'codex',
+    task: 'team-run',
+    reviewer: 'claude',
+    round: 2,
+    outcomes: [{ finding: 'round1#1', severity: 'blocking', outcome: 'fixed' }],
+  });
+
   const retro = await retroEvents(root, 'team-run');
   assert.equal(retro.source, 'log');
+  assert.deepEqual(retro.findingOutcomes, [
+    { reviewer: 'claude', round: 2, finding: 'round1#1', severity: 'blocking', outcome: 'fixed' },
+  ]);
   assert.equal(retro.events.codex!.gatePasses, 1);
   assert.equal(retro.events.codex!.asks.length, 1);
   assert.deepEqual(retro.events.codex!.sessions, [key]);

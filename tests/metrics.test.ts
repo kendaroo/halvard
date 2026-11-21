@@ -32,8 +32,23 @@ test('metrics count tasks, first gates, reviews and guard friction', (t) => {
     ['task-start', { ...solo, harness: 'claude' }],
     ['gate', { ...solo, session: 's1', passed: false, reason: 'checks failed or timed out' }],
     ['gate', { ...solo, session: 's1', passed: true }],
-    ['review', { ...solo, round: 1, verdict: 'blocked' }],
-    ['review', { ...solo, round: 2, verdict: 'pass' }],
+    ['review', { ...solo, reviewer: 'codex', round: 1, verdict: 'blocked' }],
+    [
+      'review',
+      {
+        ...solo,
+        reviewer: 'codex',
+        round: 2,
+        verdict: 'pass',
+        outcomes: [
+          { finding: 'round1#1', severity: 'blocking', outcome: 'fixed' },
+          { finding: 'round1#2', severity: 'blocking', outcome: 'fixed' },
+          { finding: 'round1#3', severity: 'blocking', outcome: 'deferred' },
+          { finding: 'round1#4', severity: 'nit', outcome: 'unresolved' },
+          { finding: 'round1#5', severity: 'nit', outcome: 'bogus' },
+        ],
+      },
+    ],
     ['task-done', { ...solo, harness: 'claude' }],
     ['task-start', { ...team, harness: 'codex' }],
     ['gate', { ...team, session: 's2', passed: true }],
@@ -48,7 +63,31 @@ test('metrics count tasks, first gates, reviews and guard friction', (t) => {
   const all = runMetrics(root);
   assert.deepEqual(all.tasks, { started: 2, done: 1, byMode: { solo: 1, team: 1 } });
   assert.deepEqual(all.gate, { tasks: 2, firstPassRate: 50 });
-  assert.deepEqual(all.review, { tasks: 2, firstRoundBlockRate: 50, reReviewRate: 50 });
+  assert.deepEqual(all.review, {
+    tasks: 2,
+    firstRoundBlockRate: 50,
+    reReviewRate: 50,
+    findings: [
+      {
+        reviewer: 'codex',
+        severity: 'blocking',
+        findings: 3,
+        fixed: 2,
+        unresolved: 0,
+        deferred: 1,
+        fixedRate: 66.7,
+      },
+      {
+        reviewer: 'codex',
+        severity: 'nit',
+        findings: 1,
+        fixed: 0,
+        unresolved: 1,
+        deferred: 0,
+        fixedRate: 0,
+      },
+    ],
+  });
   assert.deepEqual(all.guard!.asks, [
     {
       reason: 'This command commits',

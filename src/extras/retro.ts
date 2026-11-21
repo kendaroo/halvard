@@ -42,6 +42,14 @@ export interface RetroEvents {
   window: { from: string; to: string };
   files: { name: string; bytes: number; modified: string }[];
   reviews: { reviewer: string; round: number; verdict: string }[];
+  // From the run log: what each re-review found had become of the preceding findings.
+  findingOutcomes: {
+    reviewer: string;
+    round: number;
+    finding: string;
+    severity: string;
+    outcome: string;
+  }[];
   retroLogs: string[];
   // Where the events came from: Halvard's run log, which covers every harness, or harness
   // transcripts, which cover Claude and Codex, for a task older than the log.
@@ -144,6 +152,7 @@ export async function retroEvents(cwd: string, id: string): Promise<RetroEvents>
     gateFailures: [],
   });
   const unattributed: RetroEvents['unattributed'] = { gatePasses: 0, gateFailures: [] };
+  const findingOutcomes: RetroEvents['findingOutcomes'] = [];
   const result = (source: RetroEvents['source'], events: RetroEvents['events']): RetroEvents => ({
     task: id,
     repo: root,
@@ -155,6 +164,7 @@ export async function retroEvents(cwd: string, id: string): Promise<RetroEvents>
       modified: new Date(stat.mtimeMs).toISOString(),
     })),
     reviews,
+    findingOutcomes,
     retroLogs,
     source,
     unattributed,
@@ -178,6 +188,17 @@ export async function retroEvents(cwd: string, id: string): Promise<RetroEvents>
       }
     }
     for (const event of recorded) {
+      if (event.kind === 'review' && Array.isArray(event.outcomes)) {
+        for (const item of event.outcomes as Record<string, unknown>[]) {
+          findingOutcomes.push({
+            reviewer: String(event.reviewer ?? 'unknown'),
+            round: Number(event.round),
+            finding: String(item?.finding),
+            severity: String(item?.severity),
+            outcome: String(item?.outcome),
+          });
+        }
+      }
       const harness =
         (HARNESSES.includes(event.harness as Harness) ? (event.harness as Harness) : null) ??
         (typeof event.session === 'string' ? owner.get(event.session) : undefined);

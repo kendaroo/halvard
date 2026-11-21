@@ -1,5 +1,5 @@
 import type { FactoryConfig, FlowConfig, Harness, TeamConfig } from '../types.ts';
-import { HARNESSES, ROLES } from '../types.ts';
+import { HARNESSES, REVIEW_EFFORTS, ROLES } from '../types.ts';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
@@ -161,7 +161,7 @@ export function flowConfig(input: unknown = {}): FlowConfig {
       throw new Error('invalid task review deferral');
     }
   }
-  // Keyed by the harness that reviews; only a model can be set. Other harnesses and fields
+  // Keyed by the harness that reviews; only a model and an effort can be set. Other harnesses and fields
   // come from older versions and are ignored, so existing repositories keep loading.
   if (!value.reviewers || typeof value.reviewers !== 'object' || Array.isArray(value.reviewers)) {
     throw new Error('reviewers must be an object');
@@ -172,14 +172,20 @@ export function flowConfig(input: unknown = {}): FlowConfig {
     if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
       throw new Error(`invalid reviewer ${name}; reviewer settings must be an object`);
     }
-    const { model } = settings;
+    const { model, effort } = settings;
+    if (effort !== undefined && !REVIEW_EFFORTS.includes(effort)) {
+      throw new Error(`invalid reviewer ${name} effort; use ${REVIEW_EFFORTS.join(', ')}`);
+    }
     if (
       model !== undefined &&
       (typeof model !== 'string' || !model || model.startsWith('-') || /[\r\n\0]/.test(model))
     ) {
       throw new Error(`invalid reviewer ${name} model`);
     }
-    reviewers[name] = model === undefined ? {} : { model };
+    reviewers[name] = {
+      ...(model === undefined ? {} : { model }),
+      ...(effort === undefined ? {} : { effort }),
+    };
   }
   value.reviewers = reviewers;
   return value;

@@ -54,6 +54,18 @@ const OUTCOME_NAMES: Record<string, Outcome> = {
   'host-allowed': 'hostAllowed',
 };
 
+// What became of findings by the next round, per reviewer and severity. Findings of a
+// round that passed are never re-reviewed and do not count.
+export interface FindingRate {
+  reviewer: string;
+  severity: string;
+  findings: number;
+  fixed: number;
+  unresolved: number;
+  deferred: number;
+  fixedRate: number | null;
+}
+
 const DAY = 24 * 3600 * 1000;
 
 const rate = (part: number, whole: number) =>
@@ -90,6 +102,7 @@ export function runMetrics(
   let firstRoundBlocked = 0;
   let reReviewed = 0;
   const byMode: Record<string, number> = {};
+  const findings: FindingRate[] = [];
   // A task counts once, for the mode and window it started in; its first gate and first
   // review are its real firsts, even when they fall after the window.
   for (const { events } of tasks) {
@@ -110,6 +123,30 @@ export function runMetrics(
       if (first.verdict !== 'pass') firstRoundBlocked++;
       if (events.some((event) => event.kind === 'review' && Number(event.round) >= 2)) {
         reReviewed++;
+      }
+    }
+    for (const event of events) {
+      if (event.kind !== 'review' || !Array.isArray(event.outcomes)) continue;
+      for (const item of event.outcomes as Record<string, unknown>[]) {
+        const outcome = item?.outcome;
+        if (outcome !== 'fixed' && outcome !== 'unresolved' && outcome !== 'deferred') continue;
+        const reviewer = String(event.reviewer ?? 'unknown');
+        const severity = String(item.severity);
+        let entry = findings.find((f) => f.reviewer === reviewer && f.severity === severity);
+        if (!entry) {
+          entry = {
+            reviewer,
+            severity,
+            findings: 0,
+            fixed: 0,
+            unresolved: 0,
+            deferred: 0,
+            fixedRate: null,
+          };
+          findings.push(entry);
+        }
+        entry.findings++;
+        entry[outcome]++;
       }
     }
   }
@@ -186,6 +223,10 @@ export function runMetrics(
     else entry.unknown++;
   }
   for (const entry of asks) entry.approvedRate = rate(entry.approved, entry.count);
+  for (const entry of findings) entry.fixedRate = rate(entry.fixed, entry.findings);
+  findings.sort(
+    (a, b) => a.reviewer.localeCompare(b.reviewer) || a.severity.localeCompare(b.severity),
+  );
   const byCount = (a: ReasonCount, b: ReasonCount) => b.count - a.count;
 
   return {
@@ -198,6 +239,7 @@ export function runMetrics(
       tasks: reviewed,
       firstRoundBlockRate: rate(firstRoundBlocked, reviewed),
       reReviewRate: rate(reReviewed, reviewed),
+      findings,
     },
     guard: { denials: denials.sort(byCount), asks: asks.sort(byCount), hookErrors },
   };
