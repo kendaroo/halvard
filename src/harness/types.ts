@@ -18,8 +18,10 @@ export interface AgentOutput {
 }
 
 // One headless review. The evidence is in input as well, for hosts that read it from a file.
+// The reviewer runs read-only in root, the repository.
 export interface ReviewRequest {
   settings: ReviewerSettings;
+  root: string;
   output: string;
   input: string;
 }
@@ -53,7 +55,7 @@ export interface Driver {
     command: (request: AgentRequest) => string[];
     result: (stdout: string, output: string) => AgentOutput;
   };
-  // A headless, tool-less review; the evidence goes on standard input.
+  // A headless, read-only review in the repository; the evidence goes on standard input.
   review: {
     command: (request: ReviewRequest) => string[];
     result: (stdout: string, output: string) => ReviewOutput;

@@ -41,18 +41,24 @@ export const claude: Driver = {
     },
   },
   review: {
+    // The review runs in the repository. Restricted mode confines the file tools to it and
+    // ignores settings files, so no allow rule widens it; the only tools read, and none
+    // reaches the network.
     command: ({ settings }) => [
       'claude',
       '-p',
       '--output-format',
       'json',
+      '--restricted',
       '--tools',
-      '',
+      'Read,Grep,Glob',
+      '--permission-mode',
+      'dontAsk',
+      '--permission-prompts',
+      'none',
       '--strict-mcp-config',
       '--mcp-config',
       '{"mcpServers":{}}',
-      '--setting-sources',
-      'user',
       '--settings',
       '{"disableAllHooks":true}',
       '--no-session-persistence',

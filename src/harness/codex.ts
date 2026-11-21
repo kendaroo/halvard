@@ -78,13 +78,21 @@ export const codex: Driver = {
     result: (_stdout, output) => ({ text: readFileSync(output, 'utf8'), error: null }),
   },
   review: {
-    command: ({ settings, output }) => [
+    // Read-only sandbox in the repository: commands can read it but not write or reach the
+    // network. Web search is off, and no MCP server from a project config loads.
+    command: ({ settings, output, root }) => [
       'codex',
       'exec',
       '--ignore-user-config',
       '--ignore-rules',
       '--sandbox',
       'read-only',
+      '-c',
+      'web_search="disabled"',
+      '-c',
+      'mcp_servers={}',
+      '--cd',
+      root,
       '--ephemeral',
       '--skip-git-repo-check',
       '--color',

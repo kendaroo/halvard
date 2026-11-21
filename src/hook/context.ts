@@ -91,7 +91,7 @@ export function startupContext(
         : ''),
     'Report which project skills you loaded. Read applicable on-demand skills before writing code. Follow project review and invariant requirements before marking done.',
     `Read the halvard skill before implementation tasks: ${workflow!.file}. Substantial tasks get a short plan before coding; small clear fixes proceed directly. Keep task progress portable across harnesses.`,
-    `Personal workflow: ${JSON.stringify(project.config.workflow)}. Repo settings override personal defaults. ${otherHarness(author)} reviews your work; the review command falls back to a fresh, tool-less ${author} session only when ${otherHarness(author)} does not answer.`,
+    `Personal workflow: ${JSON.stringify(project.config.workflow)}. Repo settings override personal defaults. ${otherHarness(author)} reviews your work; the review command falls back to a fresh, read-only ${author} session only when ${otherHarness(author)} does not answer.`,
     ...(role
       ? [
           `You are the ${role} of this repository's Halvard team. Follow the halvard-team skill for your role.`,

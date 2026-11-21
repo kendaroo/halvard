@@ -10,7 +10,7 @@ Halvard is a personal development assistant for Claude Code and Codex. The name 
 
 There are two parts. The engine is a small set of hooks that run at session start, on each prompt and around every tool call. On `main` it refuses file edits and obvious shell writes. It asks you before any commit, merge, push or publish. It refuses to mark a task done until the gate (the check command in `.halvard.json`) and the review have both passed on the current tree. Everything else runs under the harness's own permissions. The skills are instructions that tell the agent how to plan, implement, test and review.
 
-The harness you open writes; the other one reviews. When the other one is not installed, a fresh, tool-less session of the same harness reviews, and the review says so.
+The harness you open writes; the other one reviews. When the other one is not installed, a fresh, read-only session of the same harness reviews, and the review says so.
 
 ## Install
 

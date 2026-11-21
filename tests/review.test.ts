@@ -24,6 +24,7 @@ import test from 'node:test';
 import { loadProject, git } from '../src/project/project.ts';
 import { flowConfig, personalSettings } from '../src/project/config.ts';
 import { headlessReviewer } from '../src/workflow/review.ts';
+import { relatedFiles } from '../src/workflow/related.ts';
 import { handoffTask, readTask, taskWorkspace } from '../src/workflow/tasks.ts';
 import {
   parseVerdict,
@@ -79,13 +80,20 @@ for (const [author, reviewer] of [
         input: string;
         cwd: string;
       };
-      assert.notEqual(invocation.cwd, root);
+      // The reviewer reads the repository, read-only, with no network.
+      assert.equal(invocation.cwd, root);
       assert.match(invocation.input, /original/);
+      const after = (flag: string) => invocation.args[invocation.args.indexOf(flag) + 1];
       if (reviewer === 'claude') {
-        assert.equal(invocation.args[invocation.args.indexOf('--tools') + 1], '');
+        assert.equal(after('--tools'), 'Read,Grep,Glob');
+        assert.ok(invocation.args.includes('--restricted'));
+        assert.equal(after('--permission-mode'), 'dontAsk');
       }
       if (reviewer === 'codex') {
-        assert.equal(invocation.args[invocation.args.indexOf('--sandbox') + 1], 'read-only');
+        assert.equal(after('--sandbox'), 'read-only');
+        assert.equal(after('--cd'), root);
+        assert.ok(invocation.args.includes('web_search="disabled"'));
+        assert.ok(invocation.args.includes('mcp_servers={}'));
       }
       assert.equal(fingerprint(root), before);
       writeFileSync(join(root, 'source.txt'), 'changed after review');
@@ -110,7 +118,7 @@ test('a re-review receives the preceding findings and the first review does not'
   assert.match(first, /Review only what this diff introduces or makes worse/);
   assert.match(first, /starts with "Pre-existing:"/);
   assert.match(first, /name the file or symbol you needed/);
-  assert.match(first, /only access to the repository/);
+  assert.match(first, /Your working folder is the repository/);
   assert.doesNotMatch(first, /PREVIOUS FINDINGS/);
   await runReview(root, task.task, { author: 'codex', reviewer: 'claude', round: 2 });
   const second = input();
@@ -194,7 +202,7 @@ test('when the other harness does not answer, a fresh session of the author revi
   assert.equal(result.transport, 'self-fallback');
   const { name, args } = JSON.parse(readFileSync(log, 'utf8')) as { name: string; args: string[] };
   assert.equal(name, 'claude');
-  assert.equal(args[args.indexOf('--tools') + 1], '');
+  assert.equal(args[args.indexOf('--tools') + 1], 'Read,Grep,Glob');
   assert.match(
     readFileSync(join(task.workspace, 'claude-review-round1.md'), 'utf8'),
     /self-review fallback/,
@@ -1244,4 +1252,63 @@ test('additional rounds require an exact-task exception and retain preceding rep
     () => flowConfig({ reviewExceptions: { '../escape': { maxRound: 3, reason: 'x' } } }),
     /exception/,
   );
+});
+
+test('related files are the tests, importers and imports of a changed file, one hop', (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-related-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const files: Record<string, string> = {
+    'src/a.ts': "import { b } from './b.ts';\nexport const a = b;\n",
+    'src/b.ts': "import { deep } from './deep';\nexport const b = deep;\n",
+    'src/deep.ts': 'export const deep = 1;\n',
+    'src/c.ts': "export * from './a.ts';\n",
+    'src/d.ts': "const x = require('./unrelated.js');\n",
+    'tests/a.test.ts': "import { a } from '../src/a.ts';\n",
+    'tests/other.test.ts': 'a\n',
+    'go.mod': 'module example.com/app\n',
+    'pkg/store/store.go': 'package store\n',
+    'pkg/store/store_test.go': 'package store\n',
+    'cmd/main.go': 'package main\n\nimport (\n\t"fmt"\n\t"example.com/app/pkg/store"\n)\n',
+  };
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(join(root, file, '..'), { recursive: true });
+    writeFileSync(join(root, file), text);
+  }
+  const all = Object.keys(files);
+  assert.deepEqual(relatedFiles(root, all, ['src/a.ts']), [
+    'tests/a.test.ts',
+    'src/c.ts',
+    'src/b.ts',
+  ]);
+  // An import without its extension resolves too, and only one hop is taken.
+  assert.deepEqual(relatedFiles(root, all, ['src/b.ts']), ['src/a.ts', 'src/deep.ts']);
+  assert.deepEqual(relatedFiles(root, all, ['pkg/store/store.go']), [
+    'pkg/store/store_test.go',
+    'cmd/main.go',
+  ]);
+  assert.deepEqual(relatedFiles(root, all, ['cmd/main.go']), ['pkg/store/store.go']);
+});
+
+test('review snapshot adds related files and names those over the budget', (t) => {
+  const root = fixture(t);
+  writeFileSync(join(root, 'lib.ts'), "export const value = 'old';\n");
+  writeFileSync(
+    join(root, 'user.ts'),
+    "import { value } from './lib.ts';\nexport const shown = value;\n",
+  );
+  // Two importers of 600 KiB each: the first fits the 1 MiB budget, the second does not.
+  for (const name of ['big.ts', 'big2.ts']) {
+    writeFileSync(join(root, name), `import './lib.ts';\n// ${'x'.repeat(600 * 1024)}\n`);
+  }
+  writeFileSync(join(root, 'unrelated.ts'), 'export const other = 1;\n');
+  git(root, ['add', '.']);
+  git(root, ['-c', 'user.name=F', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'lib']);
+  const created = start(root);
+  writeFileSync(join(root, 'lib.ts'), "export const value = 'new';\n");
+  const snapshot = reviewSnapshot(loadProject(root), readTask(loadProject(root), created.task));
+  assert.match(snapshot, /RELATED FILE user\.ts\nimport \{ value \}/);
+  assert.match(snapshot, /RELATED FILE big\.ts\n/);
+  assert.doesNotMatch(snapshot, /RELATED FILE big2\.ts/);
+  assert.match(snapshot, /RELATED FILES NOT INCLUDED.*\["big2\.ts"\]/);
+  assert.doesNotMatch(snapshot, /unrelated\.ts/);
 });

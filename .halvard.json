@@ -3,6 +3,6 @@
   "gate": ["sh", "-c", "npm run format:check && npm test && npm run verify-install"],
   "workflow": {
     "reviewExclude": ["herdr-app/preview.png"],
-    "reviewContext": ["src/**", "bin/**", "docs/*.md", "skills/**", "package.json"]
+    "reviewContext": ["docs/*.md", "skills/**"]
   }
 }

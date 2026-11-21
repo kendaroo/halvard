@@ -259,7 +259,7 @@ test('a backlog task is planned, approved by a person and built into a committed
       .length,
     1,
   );
-  // With codex missing, Claude reviewed its own work in a fresh, tool-less session.
+  // With codex missing, Claude reviewed its own work in a fresh, read-only session.
   assert.ok(calls().some((call) => call.args.includes('--tools')));
 });
 
