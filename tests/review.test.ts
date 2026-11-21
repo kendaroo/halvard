@@ -1411,3 +1411,23 @@ test('a re-review records what became of each preceding finding', async (t) => {
   const events = readEvents(eventFile(repoLogDirectory(root), basename(task.task, '.md')));
   assert.deepEqual(events.filter((e) => e.kind === 'review').at(-1)!.outcomes, expected);
 });
+
+test('a docs-only change brings the unchanged files it cites as file:line', (t) => {
+  const root = fixture(t);
+  mkdirSync(join(root, 'internal/proxy'), { recursive: true });
+  mkdirSync(join(root, 'docs/maps'), { recursive: true });
+  writeFileSync(join(root, 'internal/proxy/proxy.go'), 'package proxy\n\nfunc deny() {}\n');
+  writeFileSync(join(root, 'internal/proxy/other.go'), 'package proxy\n');
+  writeFileSync(join(root, 'docs/maps/helper.md'), 'helper\n');
+  git(root, ['add', '.']);
+  git(root, ['-c', 'user.name=F', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'go']);
+  const created = start(root);
+  writeFileSync(
+    join(root, 'docs/maps/map.md'),
+    'Deny wins (internal/proxy/proxy.go:3-5), see `./helper.md:1` and gone.go:9 or http://host.example:8080.\n',
+  );
+  const snapshot = reviewSnapshot(loadProject(root), readTask(loadProject(root), created.task));
+  assert.match(snapshot, /RELATED FILE internal\/proxy\/proxy\.go\npackage proxy/);
+  assert.match(snapshot, /RELATED FILE docs\/maps\/helper\.md\nhelper/);
+  assert.doesNotMatch(snapshot, /other\.go/);
+});

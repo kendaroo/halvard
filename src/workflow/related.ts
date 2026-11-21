@@ -48,12 +48,29 @@ function goImports(text: string, module: string) {
   );
 }
 
+// A file:line citation, such as internal/proxy/proxy.go:88 or `./a.ts:3-9`.
+const CITATION = /(?<![\w./-])((?:\.{1,2}\/)?[\w.-]+(?:\/[\w.-]+)*\.[\w]+):\d+/g;
+
+// The files a changed file cites by path and line, repository-relative or relative to it.
+function citations(file: string, text: string, known: Set<string>) {
+  const found: string[] = [];
+  for (const [, path] of text.matchAll(CITATION)) {
+    const hit = [
+      posix.normalize(path!),
+      posix.normalize(posix.join(posix.dirname(file), path!)),
+    ].find((candidate) => known.has(candidate));
+    if (hit) found.push(hit);
+  }
+  return found;
+}
+
 const isTest = (file: string) =>
   /(?:^|\/)(?:tests?|__tests__)\//.test(file) || /[._-](?:test|spec)\.[^/]+$|_test\.go$/.test(file);
 
-// The files a reviewer needs beside the changed ones: their tests, the files that import
-// them and the files they import, in that order. One hop over import lines, for TypeScript,
-// JavaScript and Go; other languages get tests by name only.
+// The files a reviewer needs beside the changed ones: the files they cite as file:line,
+// their tests, the files that import them and the files they import, in that order. One
+// hop over import lines, for TypeScript, JavaScript and Go; other languages get citations
+// and tests by name only.
 export function relatedFiles(root: string, files: string[], changed: string[]) {
   const known = new Set(files);
   const module = read(root, 'go.mod').match(/^module\s+(\S+)/m)?.[1];
@@ -72,10 +89,12 @@ export function relatedFiles(root: string, files: string[], changed: string[]) {
       );
     }
   }
+  const cited: string[] = [];
   const tests: string[] = [];
   const importers: string[] = [];
   const imported: string[] = [];
   for (const file of changed) {
+    cited.push(...citations(file, read(root, file), known));
     const stem = posix.basename(file).replace(/\.[^.]+$/, '');
     tests.push(
       ...files.filter(
@@ -91,5 +110,7 @@ export function relatedFiles(root: string, files: string[], changed: string[]) {
     imported.push(...(imports.get(file) ?? []));
   }
   const skip = new Set(changed);
-  return [...new Set([...tests, ...importers, ...imported])].filter((file) => !skip.has(file));
+  return [...new Set([...cited, ...tests, ...importers, ...imported])].filter(
+    (file) => !skip.has(file),
+  );
 }
