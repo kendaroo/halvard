@@ -34,6 +34,8 @@ export interface FlowConfig {
   reviewTimeout: number;
   reviewExclude: string[];
   reviewContext: string[];
+  // The project glossary and decision log: read by every skill, always sent to the reviewer.
+  domainDocs: string[];
   reviewExceptions: Record<string, ReviewException>;
   reviewDeferrals: Record<string, ReviewDeferral[]>;
   stacks: string | null;

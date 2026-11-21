@@ -51,6 +51,22 @@ test('required bundled skills load and project overrides retain precedence', asy
   );
 });
 
+test('startup context lists the glossary and decision log once they exist', async (t) => {
+  const root = fixture(t);
+  const before = await call(root, 'claude', 'SessionStart');
+  assert.match(before.context!, /Glossary and decision log: none yet/);
+  mkdirSync(join(root, 'docs/adr'), { recursive: true });
+  writeFileSync(join(root, 'GLOSSARY.md'), '# Context\n');
+  writeFileSync(join(root, 'docs/adr/0001-origin-only.md'), '# Push only to origin\n');
+  for (const harness of ['claude', 'codex']) {
+    const { context } = await call(root, harness, 'SessionStart');
+    assert.match(
+      context!,
+      /Glossary and decision log: GLOSSARY\.md, docs\/adr\/0001-origin-only\.md\. Read the entries/,
+    );
+  }
+});
+
 test('startup context reports defaults when the project configuration is absent', async (t) => {
   const root = fixture(t);
   rmSync(join(root, '.halvard.json'));

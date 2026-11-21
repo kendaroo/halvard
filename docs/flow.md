@@ -15,7 +15,10 @@ flowchart TD
     team --> start
 
     start --> size{"Substantial or unclear?"}
-    size -- yes --> plan["Agent writes acceptance criteria and plan, then stops"]
+    size -- yes --> grillq{"Decisions still open? Agent offers halvard-grill"}
+    grillq -- "yes, grill" --> grill1["Rounds of numbered questions with recommended answers; answers go to the task, GLOSSARY.md or the decision log"]
+    grill1 --> plan
+    grillq -- "no, or skip" --> plan["Agent writes acceptance criteria and plan, then stops"]
     plan --> read{"You read the plan. Correct?"}
     read -- no --> plan
     read -- yes --> build

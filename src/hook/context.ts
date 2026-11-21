@@ -4,7 +4,7 @@ import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { otherHarness } from '../project/config.ts';
 import { workspaceRoot } from '../project/paths.ts';
-import { CONFIG, projectPath } from '../project/project.ts';
+import { CONFIG, git, matches, projectPath } from '../project/project.ts';
 
 export function skills(project: Project) {
   const found: Skill[] = [];
@@ -62,6 +62,24 @@ export function skills(project: Project) {
   return found;
 }
 
+// The glossary and decision log every task reads; halvard-grill creates them lazily.
+function domainDocsLine(project: Project) {
+  const { domainDocs } = project.config.workflow;
+  let files: string[] = [];
+  try {
+    files = git(project.root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z'])
+      .split('\0')
+      .filter(
+        (file) => file && matches(file, domainDocs) && existsSync(resolve(project.root, file)),
+      );
+  } catch {
+    // A project without Git still starts; the agent finds the files from the patterns.
+  }
+  return files.length
+    ? `Glossary and decision log: ${files.join(', ')}. Read the entries for the area you change, use their terms and do not reverse a recorded decision without recording the new one.`
+    : `Glossary and decision log: none yet (workflow.domainDocs ${JSON.stringify(domainDocs)}).`;
+}
+
 export function startupContext(
   project: Project,
   key: string,
@@ -90,6 +108,7 @@ export function startupContext(
         ? ' Call the halvard_request_approval tool with the request id to show the user an approval dialog; only the user answers it.'
         : ''),
     'Report which project skills you loaded. Read applicable on-demand skills before writing code. Follow project review and invariant requirements before marking done.',
+    domainDocsLine(project),
     `Read the halvard skill before implementation tasks: ${workflow!.file}. Substantial tasks get a short plan before coding; small clear fixes proceed directly. Keep task progress portable across harnesses.`,
     `Personal workflow: ${JSON.stringify(project.config.workflow)}. Repo settings override personal defaults. ${otherHarness(author)} reviews your work; the review command falls back to a fresh, read-only ${author} session only when ${otherHarness(author)} does not answer.`,
     ...(role
