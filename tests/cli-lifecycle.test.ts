@@ -405,3 +405,40 @@ test('workspace writes refuse hard links and workspaces must be private real dir
   chmodSync(join(process.env.HALVARD_WORKSPACE!, basename(root), 'shared'), 0o755);
   assert.throws(() => taskWorkspace(root, 'shared'), /unsafe/);
 });
+
+test('task-start records a tracker key and refuses one in another shape', (t) => {
+  const root = fixture(t);
+  for (const ticket of ['vis-4804', 'VIS-48a', 'VIS4804', '-VIS-1']) {
+    assert.throws(
+      () => startTask(root, { id: 'bad', title: 'Bad', author: 'codex', ticket }),
+      /tracker key/,
+    );
+  }
+  assert.equal(
+    execFileSync('git', ['branch', '--list', 'feature/bad'], { cwd: root, encoding: 'utf8' }),
+    '',
+  );
+  assert.equal(existsSync(join(root, 'docs/tasks/bad.md')), false);
+  // The journal folder of a key keeps these names for itself.
+  for (const id of ['repository', 'task-file', 'team', 'retro']) {
+    assert.throws(
+      () => startTask(root, { id, title: 'Reserved', author: 'codex', ticket: 'VIS-4804' }),
+      /another task id/,
+    );
+    assert.equal(existsSync(join(root, `docs/tasks/${id}.md`)), false);
+  }
+  const started = startTask(root, {
+    id: 'vis-4804',
+    title: 'Ticket',
+    author: 'codex',
+    ticket: 'VIS-4804',
+  });
+  const project = loadProject(root);
+  assert.equal(readTask(project, started.task).metadata.ticket, 'VIS-4804');
+  const file = join(root, started.task);
+  writeFileSync(
+    file,
+    readFileSync(file, 'utf8').replace('"ticket":"VIS-4804"', '"ticket":"vis-4804"'),
+  );
+  assert.throws(() => readTask(project, started.task), /invalid task metadata/);
+});

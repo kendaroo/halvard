@@ -25,13 +25,11 @@ import { personalConfig } from '../project/config.ts';
 import { logRoot, retroLogRoot, workspaceRoot } from '../project/paths.ts';
 import { eventFile, existingLogDirectory, readEvents, repoLogDirectory } from '../events.ts';
 import { findRoot, git, inside, loadProject, matches, physicalPath } from '../project/project.ts';
-import { branchTaskFile } from '../workflow/tasks.ts';
+import { branchTaskFile, JOURNAL_NAMES, TRACKER_KEY } from '../workflow/tasks.ts';
 import { completionStatus, isDone } from '../workflow/status.ts';
 import { logEvent } from '../workflow/log.ts';
 
 const TASK_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
-// A tracker key names one ticket across repositories; any other id is local to its repository.
-const TRACKER_KEY = /^[A-Z][A-Z0-9]*-[0-9]+$/;
 const MARKER = '.halvard-vault';
 const VAULT_MARKER = 'Halvard journal vault: Halvard writes, commits and pushes here.\n';
 const SOURCE_LIMIT = 5 * 1024 * 1024;
@@ -469,6 +467,18 @@ function taskFilesNamed(project: Project, task: string) {
   return [...found];
 }
 
+// The tracker key a task file's workflow metadata names. A hand-written task has none.
+function taskTicket(content: Buffer) {
+  const match = content.toString('utf8').match(/^<!-- halvard (.+) -->$/m);
+  if (!match) return null;
+  const { ticket } = JSON.parse(match[1]!) as { ticket?: unknown };
+  if (ticket === undefined) return null;
+  if (typeof ticket !== 'string' || !TRACKER_KEY.test(ticket)) {
+    throw new Error('invalid task metadata: ticket must be a tracker key such as VIS-4804');
+  }
+  return ticket;
+}
+
 // The task an ingest names: a task file, as the hook passes it, or an id or ticket key whose
 // task file, if any, is the one task file of that name.
 function ingestTarget(project: Project, target: string) {
@@ -492,15 +502,33 @@ export function ingestTask(cwd: string, target: string, adoptRetros = false) {
   const project = loadProject(cwd);
   const { task, file: taskPath } = ingestTarget(project, target);
   const root = physicalPath(project.root);
+  const sources = new Sources();
+  const taskFile = taskPath && sources.file(root, resolve(root, taskPath), taskPath);
+  const ticket = taskFile ? taskTicket(taskFile) : null;
+  if (ticket && JOURNAL_NAMES.has(task)) {
+    throw new Error(
+      `the journal folder keeps that name for itself; start the task for ${ticket} under another id than ${task}`,
+    );
+  }
   if (!lstatSync(physicalPath(config.vault), { throwIfNoEntry: false })) {
     initVault(config, root);
   }
   const vault = checkVault(vaultPath(config, root));
   const space = spaceFor(config, root);
-  ensureSpace(vault, space);
   const repo = basename(root);
-  const journal = `${space}/raw/journals/${repo}/${task}`;
-  const sources = new Sources();
+  // A task with a tracker key shares the key's journal with every task of that ticket, so its
+  // own files go in a folder of its own; the notes are the ticket's.
+  const name = ticket ?? task;
+  const own = ticket ? `halvard/${task}` : 'halvard';
+  const journal = `${space}/raw/journals/${repo}/${name}`;
+  // A folder an earlier task filled before it had a key holds that task's files flat
+  // under halvard/; tasks of the key would mix with them.
+  if (ticket && lstatSync(join(vault, journal, 'halvard/task-file'), { throwIfNoEntry: false })) {
+    throw new Error(
+      `${journal} holds the files of a task without a tracker key; move that folder out of the vault, then ingest ${task} again`,
+    );
+  }
+  ensureSpace(vault, space);
 
   // Notes keep their own names at the journal's top; everything Halvard adds goes under
   // halvard/. Every destination is planned before anything is written.
@@ -512,29 +540,29 @@ export function ingestTask(cwd: string, target: string, adoptRetros = false) {
   };
 
   const taskDir = project.config.workflow.taskDirectory;
-  const taskFile = taskPath && sources.file(root, resolve(root, taskPath), taskPath);
-  if (taskFile) add('halvard/task.md', taskPath, taskFile);
+  if (taskFile) add(`${own}/task.md`, taskPath, taskFile);
 
   const source = config.source ?? taskDir;
   const notes: { to: string; from: string; data: Buffer }[] = [];
-  for (const note of sources.tree(root, resolve(root, source, task), `${source}/${task}`)) {
-    notes.push({ to: note.path, from: `${source}/${task}/${note.path}`, data: note.data });
+  for (const note of sources.tree(root, resolve(root, source, name), `${source}/${name}`)) {
+    notes.push({ to: note.path, from: `${source}/${name}/${note.path}`, data: note.data });
   }
   // Explicit ticket notes may also be files named after the key and a separator, such as
-  // VIS-4804.md, VIS-4804-qa.md or VIS-4804.txt, but not VIS-48041.md.
+  // VIS-4804.md, VIS-4804-qa.md or VIS-4804.txt, but not VIS-48041.md. A task's own key
+  // is explicit too, so its notes count even when the task directory is the source.
   if (
-    config.source !== null &&
+    (config.source !== null || ticket) &&
     lstatSync(resolve(root, source), { throwIfNoEntry: false })?.isDirectory()
   ) {
-    const named = (name: string) =>
-      name.startsWith(task) &&
-      name.length > task.length + 1 &&
-      !/[A-Za-z0-9]/.test(name[task.length]!);
+    const named = (file: string) =>
+      file.startsWith(name) &&
+      file.length > name.length + 1 &&
+      !/[A-Za-z0-9]/.test(file[name.length]!);
     const files = readdirSync(resolve(root, source)).filter(named);
-    // The task file itself is already halvard/task.md.
-    for (const name of files.filter((name) => `${source}/${name}` !== taskPath)) {
-      const data = sources.file(root, resolve(root, source, name), `${source}/${name}`);
-      if (data) notes.push({ to: name, from: `${source}/${name}`, data });
+    // The task file itself is already copied as task.md.
+    for (const file of files.filter((file) => `${source}/${file}` !== taskPath)) {
+      const data = sources.file(root, resolve(root, source, file), `${source}/${file}`);
+      if (data) notes.push({ to: file, from: `${source}/${file}`, data });
     }
   }
   for (const note of notes) {
@@ -557,7 +585,7 @@ export function ingestTask(cwd: string, target: string, adoptRetros = false) {
     }
     const keep = (name: string) => /\.(?:md|json)$/.test(name);
     for (const file of sources.tree(base, workspace, `workspace/${task}`, keep)) {
-      add(`halvard/team/${file.path}`, `workspace/${task}/${file.path}`, file.data);
+      add(`${own}/team/${file.path}`, `workspace/${task}/${file.path}`, file.data);
     }
   }
 
@@ -583,7 +611,7 @@ export function ingestTask(cwd: string, target: string, adoptRetros = false) {
         ),
       );
     });
-    add('halvard/events.jsonl', `logs/${task}/events.jsonl`, `${kept.join('\n')}\n`);
+    add(`${own}/events.jsonl`, `logs/${task}/events.jsonl`, `${kept.join('\n')}\n`);
   }
 
   // Logs from older versions still sit at the top of the workspace, as retro-events
@@ -606,7 +634,7 @@ export function ingestTask(cwd: string, target: string, adoptRetros = false) {
   }
   for (const [name, entries] of retros) {
     add(
-      `halvard/retro/${name.replace('-retro-log.md', '.md')}`,
+      `${own}/retro/${name.replace('-retro-log.md', '.md')}`,
       `retro-logs/${name}`,
       `${entries.join('\n\n')}\n`,
     );
@@ -639,7 +667,7 @@ export function ingestTask(cwd: string, target: string, adoptRetros = false) {
   try {
     // Claim the journal folder for this repository and task file before copying into it.
     const owner = 'halvard/repository';
-    const bound = 'halvard/task-file';
+    const bound = `${own}/task-file`;
     if (
       !createVault(vault, `${journal}/${owner}`, `${identity}\n`) &&
       readFileSync(join(vault, journal, owner), 'utf8').trim() !== identity
@@ -669,7 +697,7 @@ export function ingestTask(cwd: string, target: string, adoptRetros = false) {
   }
   // A local task id is unique only within its repository, and two repositories can share
   // a folder name.
-  const page = TRACKER_KEY.test(task) ? task : `${repo}-${identity.slice(0, 6)}--${task}`;
+  const page = TRACKER_KEY.test(name) ? name : `${repo}-${identity.slice(0, 6)}--${task}`;
   return {
     vault,
     space,

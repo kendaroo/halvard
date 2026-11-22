@@ -171,6 +171,8 @@ export interface TaskMetadata {
   branch: string;
   base: string;
   small?: boolean;
+  // The issue-tracker key the task works on, such as VIS-4804; the journal files it there.
+  ticket?: string;
   // How the task runs: one agent, or a Herdr team. Absent means solo.
   mode?: 'solo' | 'team';
   reviewCycle?: string;

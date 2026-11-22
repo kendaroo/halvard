@@ -8,46 +8,46 @@ Start from [examples/project.json](../examples/project.json), or run `setup` to 
 
 With no configuration, the hooks protect `main` and `master` and find skills in `.agents/skills`. There is no default gate, so no task can be marked done until you set one.
 
-| Setting | Purpose |
-| --- | --- |
-| `version` | Schema version. Use `1`. |
-| `protectedBranches` | Branches where the agent may only read. |
-| `taskFiles` | Patterns that match task Markdown files. |
-| `doneMarker` | Completion text. Default `**Status:** done.`; bare text is placed after `**Status:**`. |
-| `gate` | Executable and argument array that runs every project check, or a list of such arrays run in order as steps. |
-| `review` | Optional review wrapper, see [Review wrapper](#review-wrapper). |
-| `skillRoots` | Directories holding `<name>/SKILL.md`. |
-| `requiredSkills` | Skills whose full text is loaded at session start. |
-| `extensions` | Repository JavaScript modules exporting `pre`, `post` or both. |
-| `stack` | Written by `bootstrap-apply`: the stack record name, the stacks commit, whether the record differed from it, and the stack gate that `setup` proposes while no gate is set. See [Stack records](stacks.md). |
-| `team` | The Herdr team, see [Team](#team). |
-| `factory` | The backlog runner: backlog folder, author, setup, parallel jobs and limits. See [Factory](factory.md). |
-| `workflow` | Task, branch and review preferences. |
+| Setting             | Purpose                                                                                                                                                                                                     |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`           | Schema version. Use `1`.                                                                                                                                                                                    |
+| `protectedBranches` | Branches where the agent may only read.                                                                                                                                                                     |
+| `taskFiles`         | Patterns that match task Markdown files.                                                                                                                                                                    |
+| `doneMarker`        | Completion text. Default `**Status:** done.`; bare text is placed after `**Status:**`.                                                                                                                      |
+| `gate`              | Executable and argument array that runs every project check, or a list of such arrays run in order as steps.                                                                                                |
+| `review`            | Optional review wrapper, see [Review wrapper](#review-wrapper).                                                                                                                                             |
+| `skillRoots`        | Directories holding `<name>/SKILL.md`.                                                                                                                                                                      |
+| `requiredSkills`    | Skills whose full text is loaded at session start.                                                                                                                                                          |
+| `extensions`        | Repository JavaScript modules exporting `pre`, `post` or both.                                                                                                                                              |
+| `stack`             | Written by `bootstrap-apply`: the stack record name, the stacks commit, whether the record differed from it, and the stack gate that `setup` proposes while no gate is set. See [Stack records](stacks.md). |
+| `team`              | The Herdr team, see [Team](#team).                                                                                                                                                                          |
+| `factory`           | The backlog runner: backlog folder, author, setup, parallel jobs and limits. See [Factory](factory.md).                                                                                                     |
+| `workflow`          | Task, branch and review preferences.                                                                                                                                                                        |
 
 An unknown key, an invalid value or unreadable state makes the guard deny rather than guess. Keys from older versions, `readCommands`, `readOnlyTools` and `protectedPaths`, are accepted and ignored. In patterns, `*` matches within one path segment and `**` across segments. File-tool edits to Git metadata, workflow and harness configuration, and the configured gate, review and extension files ask you first.
 
 ## Workflow settings
 
-| Setting | Default |
-| --- | --- |
-| `taskDirectory` | `docs/tasks` |
-| `baseBranch` | `main` |
-| `featurePrefix`, `fixPrefix` | `feature/`, `fix/` |
-| `requireReview` | `true` |
-| `reviewers` | `{}`: each harness on its default model, at effort `high` |
-| `reviewTimeout` | `900` seconds, from 1 to 3600 |
-| `reviewContext`, `reviewExclude` | Empty pattern lists |
-| `domainDocs` | `["GLOSSARY.md", "GLOSSARY-MAP.md", "**/GLOSSARY.md", "docs/adr/**"]`, see [Glossary and decision log](#glossary-and-decision-log) |
-| `reviewExceptions` | Empty, see [Review exceptions](#review-exceptions) |
-| `reviewDeferrals` | Empty, see [Review deferrals](#review-deferrals) |
-| `stacks` | `null`. An absolute or `~/` path to a local clone of your [stack records](stacks.md) |
+| Setting                          | Default                                                                                                                            |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `taskDirectory`                  | `docs/tasks`                                                                                                                       |
+| `baseBranch`                     | `main`                                                                                                                             |
+| `featurePrefix`, `fixPrefix`     | `feature/`, `fix/`                                                                                                                 |
+| `requireReview`                  | `true`                                                                                                                             |
+| `reviewers`                      | `{}`: each harness on its default model, at effort `high`                                                                          |
+| `reviewTimeout`                  | `900` seconds, from 1 to 3600                                                                                                      |
+| `reviewContext`, `reviewExclude` | Empty pattern lists                                                                                                                |
+| `domainDocs`                     | `["GLOSSARY.md", "GLOSSARY-MAP.md", "**/GLOSSARY.md", "docs/adr/**"]`, see [Glossary and decision log](#glossary-and-decision-log) |
+| `reviewExceptions`               | Empty, see [Review exceptions](#review-exceptions)                                                                                 |
+| `reviewDeferrals`                | Empty, see [Review deferrals](#review-deferrals)                                                                                   |
+| `stacks`                         | `null`. An absolute or `~/` path to a local clone of your [stack records](stacks.md)                                               |
 
 The other harness reviews: Codex reviews Claude Code's work and Claude Code reviews Codex's. When the other harness does not answer `<cli> --version`, the runner falls back to a fresh, read-only session of the author's own harness, and the review record and summary say so. Every round after the first keeps the reviewer of the round before it. A review in a [team](#team) pane is never the author's.
 
 `reviewers` sets only the model and the reasoning effort each harness reviews with. The effort is `low`, `medium`, `high` or `xhigh`; without one, both harnesses review at `high`, so a review's depth does not depend on which harness ran it. Claude gets `--effort`, Codex `model_reasoning_effort`, and the record and round summary name the effort used.
 
 ```json
-{"workflow": {"reviewers": {"claude": {"model": "opus"}, "codex": {"effort": "xhigh"}}}}
+{ "workflow": { "reviewers": { "claude": { "model": "opus" }, "codex": { "effort": "xhigh" } } } }
 ```
 
 The reviewer runs in the repository with read-only access, so it can check a claim against the code: a Claude review gets only Read, Grep and Glob in restricted mode, which confines them to the repository and ignores settings files; a Codex review runs in its read-only sandbox with web search off. Neither can write, run a command that changes anything, or reach the network. Two harnesses can run the same model family, so a different harness does not guarantee a different model. Run `doctor --author claude` to see who reviews on this machine. `requireReview: false` drops the review requirement, but the gate still has to pass.
@@ -59,7 +59,7 @@ Besides the diff and the changed files, the prompt holds `AGENTS.md`, `CLAUDE.md
 `domainDocs` names the project's glossary and decision log: repo-relative patterns, like `reviewContext`. Session context lists the files that match, every skill reads the entries for the area it changes, and the reviewer always gets them in full and treats a recorded decision as binding unless the diff records a new one that supersedes it. `halvard-grill` creates `GLOSSARY.md` and `docs/adr/0001-<slug>.md` the first time it has something to write. A project that already keeps its decisions in one file points the setting there:
 
 ```json
-{"workflow": {"domainDocs": ["GLOSSARY.md", "docs/development/decisions.md"]}}
+{ "workflow": { "domainDocs": ["GLOSSARY.md", "docs/development/decisions.md"] } }
 ```
 
 ### Review wrapper
@@ -73,7 +73,16 @@ Most projects need no wrapper. Without one, session context prints the runner's 
 A task gets two recorded review rounds. To allow more for one task, add an entry keyed by its repository-relative task file:
 
 ```json
-{"workflow": {"reviewExceptions": {"docs/tasks/login.md": {"maxRound": 4, "reason": "Reviewer timed out twice; approved by the maintainer"}}}}
+{
+  "workflow": {
+    "reviewExceptions": {
+      "docs/tasks/login.md": {
+        "maxRound": 4,
+        "reason": "Reviewer timed out twice; approved by the maintainer"
+      }
+    }
+  }
+}
 ```
 
 `maxRound` is 3 to 10 and `reason` cannot be empty. The reason is stored with every extra round.
@@ -83,7 +92,19 @@ A task gets two recorded review rounds. To allow more for one task, add an entry
 When you decide that a review finding belongs to later work, record the decision so the next round does not hold the task open for it. A deferral is also how a scope change made after round 1 retires a finding, because re-reviews hold the task to its Out of scope, Assumptions and Decisions as they stood at round 1; [usage](usage.md) describes the re-review rules. Each recorded round numbers its findings in `<reviewer>-review-round<N>.md`, and a deferral names one as `round<N>#<position>`:
 
 ```json
-{"workflow": {"reviewDeferrals": {"docs/tasks/login.md": [{"finding": "round1#2", "approvedBy": "Andranik", "reason": "Moved to the session-expiry task"}]}}}
+{
+  "workflow": {
+    "reviewDeferrals": {
+      "docs/tasks/login.md": [
+        {
+          "finding": "round1#2",
+          "approvedBy": "Andranik",
+          "reason": "Moved to the session-expiry task"
+        }
+      ]
+    }
+  }
+}
 ```
 
 The next round's reviewer is told the finding is deferred and, if it still applies, reports it with `"deferral": "round1#2"` and the same severity, location and problem. The runner refuses a citation that does not repeat the deferred finding exactly. A deferred finding does not block a pass, and the receipt and round summary list every deferral with its approver. A blocking finding is deferred only when the entry also has `"override": true`; without it, the runner warns and the finding stays open. Deferrals belong in project configuration because the guard asks you before an agent edits it. Personal settings reject them.
@@ -93,7 +114,12 @@ The next round's reviewer is told the finding is deferred and, if it still appli
 A gate given as a list of commands runs them in order and stops at the first failure:
 
 ```json
-{"gate": [["npm", "run", "format:check"], ["npm", "test"]]}
+{
+  "gate": [
+    ["npm", "run", "format:check"],
+    ["npm", "test"]
+  ]
+}
 ```
 
 The full output of each run goes to its own `gate-<session key prefix>-<run>.log` in the task workspace of the current branch's task, or in `~/.halvard/workspace/<repo>/` when the branch has no task. The runner prints one pass, fail or skip line per step, the last 40 lines of a failing step and the log path. A single command array works as one step.
@@ -120,17 +146,17 @@ The guard reads command text. It catches ordinary spellings, including wrappers 
     "lead": "claude",
     "dev": "codex",
     "reviewer": "claude",
-    "monitor": {"watch": true, "nudge": true, "approve": "reads-edits-gate"}
+    "monitor": { "watch": true, "nudge": true, "approve": "reads-edits-gate" }
   }
 }
 ```
 
 `lead`, `dev` and `reviewer` are required, and each is `claude` or `codex`. With two harnesses one of them fills two roles; the reviewer must not be the dev. `monitor` defaults to the values above:
 
-| Setting | Effect |
-| --- | --- |
-| `watch` | The lead reads the other panes and reports progress, stalls and errors to you. |
-| `nudge` | The lead may send one short prompt to an idle worker that stopped without a report. |
+| Setting   | Effect                                                                                                                                                                                            |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `watch`   | The lead reads the other panes and reports progress, stalls and errors to you.                                                                                                                    |
+| `nudge`   | The lead may send one short prompt to an idle worker that stopped without a report.                                                                                                               |
 | `approve` | `reads-edits-gate`: the lead answers a worker's prompt for a read, an edit inside the repository or task workspace, or the gate. Everything else comes to you. `none`: every prompt comes to you. |
 
 Herdr starts each pane as `env HALVARD_ROLE=<role> <harness>`, and the guard reads the pane's role from that variable. A session without it counts as the dev when its harness is the saved dev, and as the lead otherwise.
@@ -162,14 +188,14 @@ The journal keeps a personal knowledge vault, a folder of Markdown outside every
 }
 ```
 
-| Key | Purpose |
-| --- | --- |
-| `vault` | Absolute or `~/` folder of the vault. It may not lie inside or around Halvard's data folders, such as `~/.halvard`, which `clean-history` partly deletes, or its state folder under the temporary folder. `personal.json` with such a vault does not load; a link counts where it leads, and names that differ only in case count as one. |
-| `remote` | Git URL, `host:path`, or an absolute or `~/` path to a local repository. A relative path is refused, because Git would resolve it from a different folder when cloning than when pushing. `journal-init` clones it when the vault folder is missing, so a second machine gets the same vault. It is also the only place `push` publishes to. |
-| `spaces` | Space name to the folders whose repositories feed it. A repository goes to the space of the deepest folder that holds it. |
-| `defaultSpace` | Space for every other repository. Default `personal`. |
-| `source` | Repository folder of ticket notes, for example `docs/tickets`. A task's notes are the folder named after it and the files named after it: the key followed by a character that is not a letter or digit and more, such as `VIS-4804.md`, `VIS-4804-qa.md` or `VIS-4804.txt`, but not `VIS-48041.md`. Unset, only the task directory's folder of that name counts, because one task id can begin another. |
-| `push` | Your standing approval for the agent to commit the vault's space folders and push them to `remote` after each ingest, without asking. It covers the vault only; code repositories still ask. Without it the agent shows the changed pages and commits only on your yes, and never pushes. Needs `remote`. Default `false`. |
+| Key            | Purpose                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `vault`        | Absolute or `~/` folder of the vault. It may not lie inside or around Halvard's data folders, such as `~/.halvard`, which `clean-history` partly deletes, or its state folder under the temporary folder. `personal.json` with such a vault does not load; a link counts where it leads, and names that differ only in case count as one.                                                                |
+| `remote`       | Git URL, `host:path`, or an absolute or `~/` path to a local repository. A relative path is refused, because Git would resolve it from a different folder when cloning than when pushing. `journal-init` clones it when the vault folder is missing, so a second machine gets the same vault. It is also the only place `push` publishes to.                                                             |
+| `spaces`       | Space name to the folders whose repositories feed it. A repository goes to the space of the deepest folder that holds it.                                                                                                                                                                                                                                                                                |
+| `defaultSpace` | Space for every other repository. Default `personal`.                                                                                                                                                                                                                                                                                                                                                    |
+| `source`       | Repository folder of ticket notes, for example `docs/tickets`. A task's notes are the folder named after it and the files named after it: the key followed by a character that is not a letter or digit and more, such as `VIS-4804.md`, `VIS-4804-qa.md` or `VIS-4804.txt`, but not `VIS-48041.md`. Unset, only the task directory's folder of that name counts, because one task id can begin another. |
+| `push`         | Your standing approval for the agent to commit the vault's space folders and push them to `remote` after each ingest, without asking. It covers the vault only; code repositories still ask. Without it the agent shows the changed pages and commits only on your yes, and never pushes. Needs `remote`. Default `false`.                                                                               |
 
 Each space is its own wiki with `raw/journals/<repo>/<task>/`, `raw/processed/`, `wiki/tickets/`, `wiki/now.md`, `index.md` and `log.md`, described by the schema `journal-init` writes to the vault's `CLAUDE.md`. Links never cross spaces, so each space's graph stays separate and a space can be removed on its own.
 
@@ -183,7 +209,9 @@ Each space is its own wiki with `raw/journals/<repo>/<task>/`, `raw/processed/`,
 - its entries in the retro logs: sections under a `## <date> | repo: <repo> | task: <task> | id: <digest>` heading, which `halvard-retro` writes with the heading `retro-events` prints. The digest tells apart checkouts with the same folder name. An entry without one, from an earlier retro skill, may belong to another checkout, so it is listed under `skipped` with the digest to add to its heading. `--adopt-retros` copies those entries instead, when you know they are this checkout's;
 - a digest of the repository's remote without credentials, with only the host name folded to lower case and a local path resolved from the checkout, or of its folder, which ties the journal folder to one repository without recording either.
 
-It reads only single-linked regular files inside their source folders, skips files over 5 MiB and hidden notes such as `.draft.md` and lists them under `skipped`, plans every destination before writing, refuses two copies whose names differ only in case, opens `log.md` for appending before it writes anything, and lists what it copied if a later write fails, writes only through plain folders inside the vault with private permissions, replaces changed copies and never deletes one. It appends a line to the space's `log.md` and prints the ticket page to write: `<KEY>.md` for a tracker key such as `VIS-4804`, shared by every repository that works on it, and `<repo>-<id>--<task>.md` for a local task id, where `<id>` is the first six characters of the repository digest, so two repositories with the same folder name never share a page.
+A task started with `task-start --ticket <KEY>` belongs to that tracker key. Its journal is `raw/journals/<repo>/<KEY>/`, the folder an ingest of the key itself uses, and its notes are the ones named after the key, not the task id, even when the task directory is the source. Several tasks of one key share that folder: the notes stay at its top, and each task's own files go under `halvard/<task-id>/` instead of `halvard/`, together with the task file it was first ingested from. A key's folder that already holds a task without a key, its files directly under `halvard/`, stops the ingest before it writes anything. The folder keeps the names `repository`, `task-file`, `team` and `retro` for itself, so `task-start --ticket` refuses them as task ids, and ingest refuses a keyed task that has one.
+
+It reads only single-linked regular files inside their source folders, skips files over 5 MiB and hidden notes such as `.draft.md` and lists them under `skipped`, plans every destination before writing, refuses two copies whose names differ only in case, opens `log.md` for appending before it writes anything, and lists what it copied if a later write fails, writes only through plain folders inside the vault with private permissions, replaces changed copies and never deletes one. It appends a line to the space's `log.md` and prints the ticket page to write: `<KEY>.md` for a tracker key such as `VIS-4804`, given directly or by the task's `--ticket`, shared by every repository that works on it, and `<repo>-<id>--<task>.md` for a local task id, where `<id>` is the first six characters of the repository digest, so two repositories with the same folder name never share a page.
 
 `journal-commit <message>` stages only the marker, `CLAUDE.md`, `AGENTS.md` and the space folders, deletions included, refuses when anything else is already staged or when Git ignores a file there other than a dotfile, and commits. With `push`, it pushes to `origin`, adding `remote` as `origin` when there is none, and stops before committing unless `origin` fetches from and pushes only to `remote`, after Git's URL rewrites. It pulls the current branch with rebase and pushes any commits the remote does not have yet to the same branch, and never tags, even with `push.followTags` set, so running it again after a failed push finishes the push. When one of those commits changes a file outside the journal paths, such as an earlier commit in an adopted vault, it stops before pushing: publish or drop that history yourself.
 
@@ -195,14 +223,14 @@ While `journal` is set, the hook tells the agent once per task after its first p
 
 Everything Halvard writes for you lives in one hidden folder. Session state, the gate and review receipts and pending approvals, stays in the temp directory, because it must not outlive the session.
 
-| Path | Holds | Agents |
-| --- | --- | --- |
-| `~/.halvard/config/` | `personal.json` | read only |
-| `~/.halvard/workspace/<repo>/<task>/` | Briefs, reports, review reports and gate logs of one task | write their own `<role>-` or `<harness>-` files |
-| `~/.halvard/workspace/retro-logs/` | `<harness>-retro-log.md`, shared by every repository | write their own log |
-| `~/.halvard/factory/<repo>/` | Factory jobs, worktrees and the board; see [factory](factory.md#files) | read only |
-| `~/.halvard/logs/<repo>/` | The run log of solo and team work, kept for good; see [run log](#run-log) | read only |
-| `~/.halvard/metrics/` | Snapshots that `metrics --snapshot` saves; see [metrics](#metrics) | read only |
+| Path                                  | Holds                                                                     | Agents                                          |
+| ------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------- |
+| `~/.halvard/config/`                  | `personal.json`                                                           | read only                                       |
+| `~/.halvard/workspace/<repo>/<task>/` | Briefs, reports, review reports and gate logs of one task                 | write their own `<role>-` or `<harness>-` files |
+| `~/.halvard/workspace/retro-logs/`    | `<harness>-retro-log.md`, shared by every repository                      | write their own log                             |
+| `~/.halvard/factory/<repo>/`          | Factory jobs, worktrees and the board; see [factory](factory.md#files)    | read only                                       |
+| `~/.halvard/logs/<repo>/`             | The run log of solo and team work, kept for good; see [run log](#run-log) | read only                                       |
+| `~/.halvard/metrics/`                 | Snapshots that `metrics --snapshot` saves; see [metrics](#metrics)        | read only                                       |
 
 Only `~/.halvard/workspace` belongs in a harness sandbox grant. The guard denies a file-tool write or Codex patch anywhere else under `~/.halvard`, and a shell redirect there stops for approval. `HALVARD_DATA` moves the whole folder; `HALVARD_HOME`, `HALVARD_WORKSPACE` and `HALVARD_FACTORY_HOME` move one part each.
 
