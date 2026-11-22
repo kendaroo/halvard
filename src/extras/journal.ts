@@ -775,7 +775,8 @@ export function commitVault(message: string, cwd?: string) {
   };
   outside();
   // An ignore rule would silently leave a page or copy out of the commit. Halvard writes no
-  // dotfile there but .gitkeep, so ignored dotfiles such as .DS_Store may stay out.
+  // dotfile there but .gitkeep, so ignored dotfiles such as .DS_Store may stay out, and so may
+  // other ignored files outside raw/ that are not pages, such as a graph tool's cache.
   const hidden = list([
     'ls-files',
     '-z',
@@ -784,7 +785,11 @@ export function commitVault(message: string, cwd?: string) {
     '--exclude-standard',
     '--',
     ...paths,
-  ]).filter((file) => !file.split('/').some((part) => part.startsWith('.')));
+  ]).filter(
+    (file) =>
+      !file.split('/').some((part) => part.startsWith('.')) &&
+      (file.split('/')[1] === 'raw' || /\.(?:md|markdown)$/.test(file)),
+  );
   if (hidden.length) {
     throw new Error(
       `Git ignores journal files the commit would leave out (${hidden.slice(0, 5).join(', ')}); remove the ignore rule or the files`,

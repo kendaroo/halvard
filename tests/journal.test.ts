@@ -669,6 +669,35 @@ test('journal-commit commits only the journal and pushes only with push set', (t
   assert.throws(() => commitVault('two\nlines'), /one line/);
 });
 
+test('journal-commit leaves ignored derived files out but not ignored pages or raw copies', (t) => {
+  const path = vault(t);
+  // A tool's cache that the vault ignores on purpose stays out of the commit.
+  writeFileSync(
+    join(path, '.gitignore'),
+    '*/wiki/graphify-out/\n*/wiki/ignored.md\n*/wiki/ignored.markdown\n*/raw/ignored/\n',
+  );
+  mkdirSync(join(path, 'personal/wiki/graphify-out/cache'), { recursive: true });
+  writeFileSync(join(path, 'personal/wiki/graphify-out/cache/entry.json'), '{}\n');
+  const result = commitVault('first');
+  assert.ok(result.commit);
+  assert.equal(git(path, ['ls-files', 'personal/wiki/graphify-out']).trim(), '');
+  // An ignored page or raw copy would silently miss the commit, so nothing is committed.
+  writeFileSync(join(path, 'personal/wiki/ignored.md'), 'page\n');
+  writeFileSync(join(path, 'personal/wiki/now.md'), 'changed\n');
+  assert.throws(
+    () => commitVault('page'),
+    /Git ignores journal files .*personal\/wiki\/ignored\.md/,
+  );
+  rmSync(join(path, 'personal/wiki/ignored.md'));
+  writeFileSync(join(path, 'personal/wiki/ignored.markdown'), 'page\n');
+  assert.throws(() => commitVault('page'), /personal\/wiki\/ignored\.markdown/);
+  rmSync(join(path, 'personal/wiki/ignored.markdown'));
+  mkdirSync(join(path, 'personal/raw/ignored'), { recursive: true });
+  writeFileSync(join(path, 'personal/raw/ignored/events.json'), '{}\n');
+  assert.throws(() => commitVault('raw'), /personal\/raw\/ignored\/events\.json/);
+  assert.equal(git(path, ['rev-list', '--count', 'HEAD']).trim(), '1');
+});
+
 test('journal-commit handles adopted vaults with unusual Git setups', (t) => {
   const dir = temp(t, 'journal-adopted-');
   const remote = join(dir, 'remote.git');
