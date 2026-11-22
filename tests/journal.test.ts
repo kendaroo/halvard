@@ -425,6 +425,135 @@ test('a tracker key gets one page for every repository, and spaces match by fold
   assert.ok(existsSync(join(path, 'all/raw/journals/shop/VIS-4804/VIS-4804.md')));
 });
 
+test('tasks with a tracker key share its journal, each in a folder of its own', (t) => {
+  const parent = temp(t, 'journal-work-');
+  const root = repo(t, parent);
+  const path = vault(t, { spaces: { work: [parent] }, source: 'docs/tickets' });
+  const notes = () => {
+    mkdirSync(join(root, 'docs/tickets/VIS-4804'), { recursive: true });
+    writeFileSync(join(root, 'docs/tickets/VIS-4804/01-plan.md'), 'plan\n');
+    writeFileSync(join(root, 'docs/tickets/VIS-4804-qa.md'), 'qa\n');
+    // Notes named after the task id are not the ticket's.
+    writeFileSync(join(root, 'docs/tickets/vis-4804-local.md'), 'local\n');
+  };
+  startTask(root, { id: 'vis-4804', title: 'Feature', author: 'claude', ticket: 'VIS-4804' });
+  notes();
+  writeFileSync(join(workspaceRoot(), 'shop/vis-4804/claude-notes.md'), 'team\n');
+  writeEvent(root, 'gate', { task: 'vis-4804', passed: true });
+  const first = ingestTask(root, 'vis-4804');
+  const dest = join(path, 'work/raw/journals/shop/VIS-4804');
+  assert.equal(first.journal, dest);
+  assert.equal(first.page, join(path, 'work/wiki/tickets/VIS-4804.md'));
+  assert.equal(readFileSync(join(dest, '01-plan.md'), 'utf8'), 'plan\n');
+  assert.equal(readFileSync(join(dest, 'VIS-4804-qa.md'), 'utf8'), 'qa\n');
+  assert.equal(existsSync(join(dest, 'vis-4804-local.md')), false);
+  assert.equal(
+    readFileSync(join(dest, 'halvard/vis-4804/task.md'), 'utf8'),
+    readFileSync(join(root, 'docs/tasks/vis-4804.md'), 'utf8'),
+  );
+  assert.equal(readFileSync(join(dest, 'halvard/vis-4804/team/claude-notes.md'), 'utf8'), 'team\n');
+  assert.match(readFileSync(join(dest, 'halvard/vis-4804/events.jsonl'), 'utf8'), /"kind":"gate"/);
+  assert.equal(
+    readFileSync(join(dest, 'halvard/vis-4804/task-file'), 'utf8'),
+    'docs/tasks/vis-4804.md\n',
+  );
+  assert.equal(existsSync(join(dest, 'halvard/task.md')), false);
+  assert.equal(existsSync(join(dest, 'halvard/task-file')), false);
+  const before = readFileSync(join(dest, 'halvard/vis-4804/task.md'), 'utf8');
+
+  // A second task of the same ticket, started from a clean tree.
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-qm', 'first task']);
+  startTask(root, { id: 'vis-4804-fix', title: 'Fix', author: 'claude', ticket: 'VIS-4804' });
+  notes();
+  const second = ingestTask(root, 'docs/tasks/vis-4804-fix.md');
+  assert.equal(second.journal, dest);
+  assert.equal(second.page, first.page);
+  assert.ok(existsSync(join(dest, 'halvard/vis-4804-fix/task.md')));
+  assert.equal(readFileSync(join(dest, 'halvard/vis-4804/task.md'), 'utf8'), before);
+  assert.equal(
+    readdirSync(join(dest, 'halvard')).sort().join(','),
+    'repository,vis-4804,vis-4804-fix',
+  );
+});
+
+test('the reminder for a keyed task leads to the ingest under its key', (t) => {
+  const root = repo(t);
+  const path = vault(t, { source: 'docs/tickets' });
+  startTask(root, { id: 'vis-4804', title: 'Feature', author: 'claude', ticket: 'VIS-4804' });
+  writeEvent(root, 'gate', { task: 'vis-4804', passed: true });
+  const note = journalMilestone(loadProject(root), 'claude');
+  assert.match(note ?? '', /run its ingest for docs\/tasks\/vis-4804\.md now/);
+  const result = ingestTask(root, 'docs/tasks/vis-4804.md');
+  assert.equal(result.page, join(path, 'personal/wiki/tickets/VIS-4804.md'));
+  assert.ok(existsSync(join(result.journal, 'halvard/vis-4804/task.md')));
+});
+
+test('a keyed task refuses a journal that holds a task without a key', (t) => {
+  const root = repo(t);
+  const path = vault(t, { source: 'docs/tickets' });
+  startTask(root, { id: 'vis-4804', title: 'Feature', author: 'claude', ticket: 'VIS-4804' });
+  const dest = join(path, 'personal/raw/journals/shop/VIS-4804');
+  mkdirSync(join(dest, 'halvard'), { recursive: true });
+  writeFileSync(join(dest, 'halvard/task-file'), 'docs/tasks/other.md\n');
+  rmSync(join(path, 'personal/raw/processed/.gitkeep'));
+  assert.throws(() => ingestTask(root, 'vis-4804'), /without a tracker key/);
+  assert.equal(existsSync(join(path, 'personal/raw/processed/.gitkeep')), false);
+  assert.equal(existsSync(join(dest, 'halvard/vis-4804')), false);
+  assert.equal(existsSync(join(dest, 'halvard/repository')), false);
+  assert.equal(
+    readFileSync(join(path, 'personal/log.md'), 'utf8').includes('ingest | vis-4804'),
+    false,
+  );
+});
+
+test('ingest refuses a keyed task id that the journal folder keeps for itself', (t) => {
+  const root = repo(t);
+  const path = vault(t, { source: 'docs/tickets' });
+  const dest = join(path, 'personal/raw/journals/shop/VIS-4804');
+  for (const id of ['repository', 'task-file', 'team', 'retro']) {
+    // task-start refuses these ids with a key, so the key is added to the metadata by hand.
+    startTask(root, { id, title: 'Reserved', author: 'claude' });
+    const file = join(root, `docs/tasks/${id}.md`);
+    writeFileSync(
+      file,
+      readFileSync(file, 'utf8').replace('"small"', '"ticket":"VIS-4804","small"'),
+    );
+    assert.throws(() => ingestTask(root, `docs/tasks/${id}.md`), /keeps that name/);
+    assert.equal(existsSync(dest), false);
+    git(root, ['add', '-A']);
+    git(root, ['commit', '-qm', id]);
+  }
+});
+
+test('with the task directory as source, a keyed task copies the notes named after its key', (t) => {
+  const root = repo(t);
+  const path = vault(t);
+  startTask(root, { id: 'checkout-fix', title: 'Fix', author: 'claude', ticket: 'STR-1234' });
+  writeFileSync(join(root, 'docs/tasks/STR-1234-qa.md'), 'qa\n');
+  writeFileSync(join(root, 'docs/tasks/STR-12345.md'), 'other\n');
+  const result = ingestTask(root, 'docs/tasks/checkout-fix.md');
+  assert.equal(readFileSync(join(result.journal, 'STR-1234-qa.md'), 'utf8'), 'qa\n');
+  assert.equal(existsSync(join(result.journal, 'STR-12345.md')), false);
+  assert.equal(
+    existsSync(join(path, 'personal/raw/journals/shop/STR-1234/checkout-fix.md')),
+    false,
+  );
+});
+
+test('ingest reads a task file without needing its base commit', (t) => {
+  const root = repo(t);
+  const path = vault(t);
+  startTask(root, { id: 'cart', title: 'Cart', author: 'claude' });
+  const file = join(root, 'docs/tasks/cart.md');
+  writeFileSync(
+    file,
+    readFileSync(file, 'utf8').replace(/"base":"[0-9a-f]+"/, `"base":"${'0'.repeat(40)}"`),
+  );
+  ingestTask(root, 'docs/tasks/cart.md');
+  assert.ok(existsSync(join(path, 'personal/raw/journals/shop/cart/halvard/task.md')));
+});
+
 test('ingest refuses unsafe vaults, foreign workspaces and clashing journals', (t) => {
   const root = repo(t);
   personal(t, null);

@@ -1,0 +1,3 @@
+# A task names its tracker key in its metadata
+
+Halvard task ids are lowercase slugs, while tracker keys such as `STR-1234` are uppercase, so the journal could not tell which ticket a task belongs to. `task-start --ticket <KEY>` stores the key in the task metadata, and the journal uses it for the ticket page, the notes lookup and the vault folder. Deriving the key from a key-shaped id was rejected because local ids such as `login-2` would turn into `LOGIN-2`, and allowing uppercase task ids was rejected because branch, run-log and workspace names all assume lowercase slugs. The key is set only at `task-start`, and several tasks may share one key.

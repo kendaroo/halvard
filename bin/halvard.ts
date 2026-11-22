@@ -10,7 +10,7 @@ const help = `halvard commands (<harness> is claude or codex):
   bootstrap <repo>                 Print stack records and repo state as JSON
   bootstrap-apply <repo> <plan>     Apply a confirmed, current bootstrap plan
   task-start <id> <title> --author <harness> [--fix] [--small] [--team]
-             [--brief <file>] [--base <ref>] [--plan <file> --approved-by <name>]
+             [--ticket <key>] [--brief <file>] [--base <ref>] [--plan <file> --approved-by <name>]
   task-done <task-file> --gate-session <session-key> [--plan <digest>|none]
                                     Mark done when the session's gate and the review cover this tree
   task-resume <task-file>           Read portable task and current worktree
@@ -160,6 +160,7 @@ try {
             fix: flags.fix === true,
             small: flags.small === true,
             team: flags.team === true,
+            ticket: flags.ticket as string | undefined,
             brief: text('brief'),
             base: flags.base as string | undefined,
             plan: text('plan'),

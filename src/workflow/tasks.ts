@@ -41,6 +41,13 @@ export function taskWorkspace(root: string, id: string) {
 
 const taskId = (file: string) => basename(file, '.md');
 
+// A tracker key names one ticket across repositories, such as VIS-4804.
+export const TRACKER_KEY = /^[A-Z][A-Z0-9]*-[0-9]+$/;
+
+// Names under halvard/ that a key's journal folder keeps for itself, so no task of a key may
+// take one as its id.
+export const JOURNAL_NAMES = new Set(['repository', 'task-file', 'team', 'retro']);
+
 // The task file whose metadata names the current branch, the newest when several do.
 export function branchTaskFile(project: Project, branch = currentBranch(project.root)) {
   const { root, config } = project;
@@ -73,6 +80,8 @@ export function readTask(project: Project, path: string): Task {
     typeof metadata.branch !== 'string' ||
     !/^[a-f0-9]{40,64}$/.test(metadata.base) ||
     typeof metadata.title !== 'string' ||
+    (metadata.ticket !== undefined &&
+      (typeof metadata.ticket !== 'string' || !TRACKER_KEY.test(metadata.ticket))) ||
     (metadata.plan !== undefined &&
       (!metadata.plan ||
         typeof metadata.plan !== 'object' ||
@@ -129,6 +138,7 @@ export function startTask(
     fix = false,
     small = false,
     team = false,
+    ticket,
     brief,
     base: baseRef,
     plan,
@@ -141,6 +151,7 @@ export function startTask(
     small?: boolean;
     // A Herdr team works the task; recorded so its run log and checks know.
     team?: boolean;
+    ticket?: string | undefined;
     // Text of the brief and of an approved plan; a plan needs the name of its approver.
     brief?: string | undefined;
     base?: string | undefined;
@@ -157,6 +168,14 @@ export function startTask(
     throw new Error('invalid task title');
   }
   if (!isHarness(author)) throw new Error(AUTHOR_ERROR);
+  if (ticket !== undefined && (typeof ticket !== 'string' || !TRACKER_KEY.test(ticket))) {
+    throw new Error('ticket must be a tracker key such as VIS-4804');
+  }
+  if (ticket !== undefined && JOURNAL_NAMES.has(id)) {
+    throw new Error(
+      `the journal keeps ${id} for itself; start the task for ${ticket} under another task id`,
+    );
+  }
   const briefText = sectionText(brief, 'brief');
   const planText = sectionText(plan, 'plan');
   if (planText !== undefined) {
@@ -222,6 +241,7 @@ export function startTask(
     branch,
     base,
     small,
+    ...(ticket !== undefined ? { ticket } : {}),
     mode: (team ? 'team' : 'solo') as 'solo' | 'team',
     reviewCycle: randomUUID(),
     ...(planText !== undefined
