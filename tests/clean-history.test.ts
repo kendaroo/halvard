@@ -906,7 +906,8 @@ test('a target folder stays while it holds kept, skipped or new content', (t) =>
   const file = saveCleanPlan(planClean({ harnesses: ['codex'], processes: [] }));
   writeFileSync(changed, 'changed cache');
   const appeared = put('.codex/sessions/new.jsonl');
-  rmSync(join(home, '.codex/tmp'), { recursive: true });
+  // Keeping the old folder holds its inode, which Linux would otherwise reuse.
+  fs.renameSync(join(home, '.codex/tmp'), join(home, 'old-tmp'));
   mkdirSync(join(home, '.codex/tmp'));
   const result = applyClean(file, 'DELETE', { processes: [] });
   rmSync(file);
