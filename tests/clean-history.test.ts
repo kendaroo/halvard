@@ -826,6 +826,115 @@ test('a change inside a Codex cache skips only that child', (t) => {
   rmSync(file);
 });
 
+test('emptied target folders and config backups go; live configs and other folders stay', (t) => {
+  const { home, put } = fixture(t);
+  const folders = [
+    '.codex/sessions',
+    '.codex/cache',
+    '.codex/tmp',
+    '.codex/.tmp',
+    '.claude/plans',
+    '.claude/todos',
+  ].map((path) => join(home, path));
+  put('.codex/sessions/2026/11/22/rollout.jsonl');
+  put('.codex/cache/catalog');
+  put('.claude/plans/old.md');
+  for (const path of [
+    ...folders,
+    join(home, '.codex/pets'),
+    join(home, '.claude/projects'),
+    join(home, '.halvard'),
+  ]) {
+    mkdirSync(path, { recursive: true });
+  }
+  const backups = [
+    '.codex/config.toml.bak',
+    '.codex/config.toml.halvard.bak',
+    '.codex/config.toml.before-cleanup-ezouwhzl',
+    '.codex/.codex-global-state.json.bak',
+    '.claude/settings.json.halvard.bak',
+    '.claude/settings.local.json.backup',
+  ].map((path) => put(path));
+  const kept = [
+    '.codex/config.toml',
+    '.codex/config.toml.lock',
+    '.codex/.codex-global-state.json',
+    '.codex/notes.bak',
+    '.claude/settings.json',
+    '.claude/CLAUDE.md.bak',
+  ].map((path) => put(path, path.endsWith('settings.json') ? '{}' : 'keep'));
+  const plan = planClean({ harnesses: ['claude', 'codex'], processes: [] });
+  for (const path of folders) {
+    const entry = plan.entries.find((entry) => entry.path === path);
+    assert.equal(entry?.emptyFolder, true, path);
+    assert.equal(entry?.bytes, 0, path);
+  }
+  for (const path of backups) {
+    assert.equal(plan.entries.find((entry) => entry.path === path)?.rule, 'config backup');
+  }
+  const file = saveCleanPlan(plan);
+  const result = applyClean(file, 'DELETE', { processes: [] });
+  rmSync(file);
+  assert.deepEqual(result.skipped, []);
+  for (const path of [...folders, ...backups]) assert.equal(existsSync(path), false, path);
+  for (const path of [
+    ...kept,
+    join(home, '.codex/pets'),
+    join(home, '.claude/projects'),
+    join(home, '.codex'),
+    join(home, '.claude'),
+    join(home, '.halvard'),
+  ]) {
+    assert.equal(existsSync(path), true, path);
+  }
+});
+
+test('a target folder stays while it holds kept, skipped or new content', (t) => {
+  const { home, put } = fixture(t);
+  const changed = put('.codex/cache/a/data');
+  put('.codex/sessions/old.jsonl');
+  put('.codex/shell_snapshots/old.sh');
+  mkdirSync(join(home, '.codex/tmp'));
+  const id = '11111111-2222-3333-4444-555555555555';
+  const lock = put(`.codex/thread-writer-locks/${id}.lock`);
+  const live = planClean({ harnesses: ['codex'], processes: [{ pid: 2, comm: 'codex' }] });
+  assert.ok(live.keptLive.some((entry) => entry.path === lock));
+  assert.equal(
+    live.entries.some((entry) => entry.path === dirname(lock)),
+    false,
+  );
+  const file = saveCleanPlan(planClean({ harnesses: ['codex'], processes: [] }));
+  writeFileSync(changed, 'changed cache');
+  const appeared = put('.codex/sessions/new.jsonl');
+  rmSync(join(home, '.codex/tmp'), { recursive: true });
+  mkdirSync(join(home, '.codex/tmp'));
+  const result = applyClean(file, 'DELETE', { processes: [] });
+  rmSync(file);
+  for (const path of [changed, appeared, join(home, '.codex/tmp')]) {
+    assert.equal(existsSync(path), true, path);
+  }
+  assert.equal(existsSync(join(home, '.codex/shell_snapshots')), false);
+  assert.deepEqual(result.skipped.map((entry) => entry.path).sort(), [
+    dirname(changed),
+    join(home, '.codex/tmp'),
+  ]);
+  assert.ok(result.appeared.some((entry) => entry.path === appeared));
+});
+
+test('a target folder whose child turns live after preview stays without its own notice', (t) => {
+  const { home } = fixture(t);
+  const locks = join(home, '.codex/thread-writer-locks');
+  mkdirSync(locks, { recursive: true });
+  const file = saveCleanPlan(planClean({ harnesses: ['codex'], processes: [] }));
+  const lock = join(locks, '11111111-2222-3333-4444-555555555555.lock');
+  writeFileSync(lock, '');
+  const result = applyClean(file, 'DELETE', { processes: [{ pid: 2, comm: 'codex' }] });
+  rmSync(file);
+  assert.equal(existsSync(lock), true);
+  assert.deepEqual(result.skipped, []);
+  assert.ok(result.keptLive.some((entry) => entry.path === lock));
+});
+
 test('CLI plans, digests and applies only a fixture home using an injected process executable', (t) => {
   const { home, put } = fixture(t);
   const ps = put('tools/ps', `#!${process.execPath}\nprocess.stdout.write('');\n`);

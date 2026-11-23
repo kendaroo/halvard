@@ -6,8 +6,10 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
+  type Stats,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -32,6 +34,7 @@ export interface HistoryEntry {
   rule: string;
   snapshot: string;
   appendIdentity?: { dev: number; ino: number };
+  emptyFolder?: true;
 }
 
 export interface HistoryNotice {
@@ -112,6 +115,9 @@ const codexRuntime = [
   'tmp',
   'models_cache.json',
 ];
+// Harnesses and older Halvard installs leave these copies beside the live files.
+const configBackup =
+  /^(?:config\.toml|settings(?:\.local)?\.json|\.codex-global-state\.json)\.(?:(?:.+\.)?(?:bak|backup)|before-cleanup-.+)$/;
 
 type Detection = { processes?: HistoryProcess[]; now?: number };
 
@@ -245,6 +251,13 @@ function tree(
   };
   walk(path);
   return { bytes, snapshot: createHash('sha256').update(JSON.stringify(records)).digest('hex') };
+}
+
+// Removing a folder's children changes its mtime, so only its identity counts.
+function folderSnapshot(info: Stats): string {
+  return createHash('sha256')
+    .update(JSON.stringify([info.dev, info.ino]))
+    .digest('hex');
 }
 
 function liveState(root: HistoryPlan['roots'], active: HistoryProcess[], now: number) {
@@ -449,7 +462,9 @@ export function planClean({
           : [...codexTargets, ...codexRuntime],
       );
       for (const file of children(root[name])) {
-        if (!allowed.has(basename(file))) protectedPaths.push(file);
+        if (!allowed.has(basename(file)) && !configBackup.test(basename(file))) {
+          protectedPaths.push(file);
+        }
       }
     }
   }
@@ -492,7 +507,22 @@ export function planClean({
     let complete = !protectedPaths.some((keep) => inside(path, keep));
     if (info.isDirectory()) {
       for (const child of children(path)) if (!visit(harness, child, rule)) complete = false;
-      if (split) return false;
+      if (split) {
+        // The category folder itself goes once its children are gone; apply
+        // removes it last and only while it is empty.
+        if (complete) {
+          plan.entries.push({
+            harness,
+            path,
+            rule,
+            mtimeMs: info.mtimeMs,
+            bytes: 0,
+            snapshot: folderSnapshot(info),
+            emptyFolder: true,
+          });
+        }
+        return false;
+      }
     }
     if (complete) {
       plan.entries.splice(start);
@@ -516,6 +546,13 @@ export function planClean({
   };
   const directory = (harness: HistoryHarness, part: string) =>
     visit(harness, join(root[harness], part), part, true);
+  for (const harness of harnesses) {
+    for (const file of children(root[harness])) {
+      if (configBackup.test(basename(file)) && stat(file)?.isFile()) {
+        visit(harness, file, 'config backup');
+      }
+    }
+  }
   if (harnesses.includes('claude')) {
     if (!stat(root.claude)?.isSymbolicLink() && !stat(projects)?.isSymbolicLink()) {
       for (const project of children(projects)) {
@@ -567,7 +604,10 @@ export function planClean({
     (entry, i, all) =>
       !all.some(
         (other, j) =>
-          j !== i && inside(other.path, entry.path) && (other.path !== entry.path || j < i),
+          j !== i &&
+          !other.emptyFolder &&
+          inside(other.path, entry.path) &&
+          (other.path !== entry.path || j < i),
       ),
   );
   return plan;
@@ -617,6 +657,9 @@ export function applyClean(planFile: string, confirm: string, detection: Detecti
     throw changed();
   }
   const matchesEntry = (entry: HistoryEntry, current: HistoryEntry) => {
+    if (entry.emptyFolder) {
+      return JSON.stringify({ ...entry, mtimeMs: current.mtimeMs }) === JSON.stringify(current);
+    }
     if (!entry.appendIdentity) return JSON.stringify(entry) === JSON.stringify(current);
     if (
       !current.appendIdentity ||
@@ -670,8 +713,19 @@ export function applyClean(planFile: string, confirm: string, detection: Detecti
       !now &&
       !entry.appendIdentity &&
       plan.entries.some(
-        (other) => other.harness === entry.harness && inside(other.path, entry.path),
+        (other) =>
+          other.harness === entry.harness && !other.emptyFolder && inside(other.path, entry.path),
       )
+    ) {
+      return true;
+    }
+    // A fresh plan drops a folder whose child turned live; apply then leaves the
+    // unchanged folder quietly, because the live child is reported on its own.
+    const folder = entry.emptyFolder && !now ? stat(entry.path) : undefined;
+    if (
+      folder?.isDirectory() &&
+      folderSnapshot(folder) === entry.snapshot &&
+      !plan.deferred.some((notice) => notice.path === entry.path)
     ) {
       return true;
     }
@@ -697,6 +751,8 @@ export function applyClean(planFile: string, confirm: string, detection: Detecti
   const live = liveState(plan.roots, processes, detection.now ?? Date.now());
   const removed: HistoryEntry[] = [];
   const failed: HistoryNotice[] = [];
+  // Folders go last, after the entries inside them.
+  unchanged.sort((a, b) => (a.emptyFolder ? 1 : 0) - (b.emptyFolder ? 1 : 0));
   for (const entry of unchanged) {
     try {
       safeParent(entry.path, plan.roots[entry.harness]);
@@ -714,6 +770,25 @@ export function applyClean(planFile: string, confirm: string, detection: Detecti
       entry.harness === 'codex' && entry.rule === 'runtime state'
         ? liveState(plan.roots, detection.processes ?? processList(), detection.now ?? Date.now())
         : live;
+    if (entry.emptyFolder) {
+      const info = stat(entry.path);
+      // A folder already gone needs no report. One that still holds something
+      // stays quietly, because that content is reported as skipped, failed or appeared.
+      if (!info) continue;
+      const reason = liveReason(entry.harness, entry.path);
+      if (reason || !info.isDirectory() || folderSnapshot(info) !== entry.snapshot) {
+        skipped.push({ path: entry.path, reason: reason ?? 'Changed during apply' });
+        continue;
+      }
+      if (children(entry.path).length) continue;
+      try {
+        rmdirSync(entry.path);
+        removed.push(entry);
+      } catch (error) {
+        failed.push({ path: entry.path, reason: (error as Error).message });
+      }
+      continue;
+    }
     try {
       const now = tree(entry.path, (path) => liveReason(entry.harness, path));
       const info = stat(entry.path)!;
