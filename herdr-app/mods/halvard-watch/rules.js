@@ -28,6 +28,15 @@ export function validTeam(team) {
   return { lead: team.lead, dev: team.dev, reviewer: team.reviewer };
 }
 
+// The command a summoned pane runs. Codex runs without its shared background server: that
+// server runs Halvard's hooks in the environment of the terminal that started it, so every
+// Codex pane would log that terminal and no role.
+export const paneArgv = (role, harness) => [
+  "env",
+  `HALVARD_ROLE=${role}`,
+  ...(harness === "codex" ? ["codex", "--no-daemon"] : [harness]),
+];
+
 const METADATA = /^<!-- halvard (.+) -->$/m;
 const BASE = /^[a-f0-9]{40,64}$/;
 

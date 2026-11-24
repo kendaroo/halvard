@@ -47,6 +47,7 @@ interface Log {
 }
 interface Rules {
   validTeam(team: unknown): Record<string, string | null> | null;
+  paneArgv(role: string, harness: string): string[];
   parseTask(
     source: unknown,
     branch: string | null,
@@ -62,6 +63,21 @@ const load = async () => ({
 const NOW = Date.parse('2026-11-14T12:00:00Z');
 const line = (minutesAgo: number, kind: string, fields: Record<string, unknown> = {}) =>
   JSON.stringify({ at: new Date(NOW - minutesAgo * 60000).toISOString(), kind, ...fields }) + '\n';
+
+test(
+  'a summoned pane carries its role, and Codex runs without its shared server',
+  { skip },
+  async () => {
+    const { rules } = await load();
+    assert.deepEqual(rules.paneArgv('lead', 'claude'), ['env', 'HALVARD_ROLE=lead', 'claude']);
+    assert.deepEqual(rules.paneArgv('dev', 'codex'), [
+      'env',
+      'HALVARD_ROLE=dev',
+      'codex',
+      '--no-daemon',
+    ]);
+  },
+);
 
 test('the watchtower accepts exactly the teams Halvard accepts', { skip }, async () => {
   const { rules } = await load();

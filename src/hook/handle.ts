@@ -119,11 +119,13 @@ function runnerKind(call: ParsedCommand | null, key: string, harness: string) {
     return call.flags.author === harness && call.flags['gate-session'] === key ? 'review' : 'write';
   }
   if (READ_VERBS.includes(call.verb)) return 'read';
-  if (call.verb === 'team' && call.positional[0] === 'show') return 'read';
+  if (call.verb === 'team' && ['show', 'panes'].includes(call.positional[0] ?? '')) return 'read';
   if (call.verb === 'metrics' && !call.flags.snapshot) return 'read';
   if (call.verb === 'task-start') return 'branch';
-  // The journal writes only the personal vault and history-clean only harness histories.
+  // The journal writes only the personal vault, history-clean only harness histories, and
+  // team summon only the run log's summon request before it opens panes.
   if (JOURNAL_VERBS.includes(call.verb) || call.verb === 'history-clean') return 'outside';
+  if (call.verb === 'team' && call.positional[0] === 'summon') return 'outside';
   return 'write';
 }
 
@@ -298,7 +300,16 @@ async function decide(name: string | undefined, raw: unknown): Promise<HookResul
   }
   const call = runnerCall(action, root);
   const wrapped = wrapperCall(action, key, harness, config, root);
-  const runner = wrapped?.own ? 'review' : wrapped ? 'write' : runnerKind(call, key, harness);
+  // A redirect writes a file whatever the runner does, so the guard judges the call as a
+  // shell write; the call keeps its own approvals, such as team set's.
+  const redirected = action.kind === 'shell' && parseShell(action.command).redirects;
+  const runner = redirected
+    ? null
+    : wrapped?.own
+      ? 'review'
+      : wrapped
+        ? 'write'
+        : runnerKind(call, key, harness);
   const modules = await extensions(project);
 
   if (!pre) return postToolUse(project, harness, payload, action, call, wrapped?.task, modules);
@@ -358,6 +369,20 @@ async function decide(name: string | undefined, raw: unknown): Promise<HookResul
         decision: 'deny',
         reason:
           'The journal writes, commits and pushes your vault. Run it outside plan, review and factory runs.',
+      };
+    }
+    // Any segment that runs team summon counts, so a chain cannot carry it past the refusal.
+    const summons = parseShell(action.command).segments.some((words) => {
+      const w = program(words);
+      return w.some(
+        (word, i) =>
+          /(?:^|\/)halvard(?:\.ts)?$/.test(word) && w[i + 1] === 'team' && w[i + 2] === 'summon',
+      );
+    });
+    if (summons && (readonlyMode(payload) || factoryRun())) {
+      return {
+        decision: 'deny',
+        reason: 'team summon starts new agent panes. Run it outside plan, review and factory runs.',
       };
     }
   }

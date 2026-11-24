@@ -159,11 +159,11 @@ The guard reads command text. It catches ordinary spellings, including wrappers 
 | `nudge`   | The lead may send one short prompt to an idle worker that stopped without a report.                                                                                                               |
 | `approve` | `reads-edits-gate`: the lead answers a worker's prompt for a read, an edit inside the repository or task workspace, or the gate. Everything else comes to you. `none`: every prompt comes to you. |
 
-Herdr starts each pane as `env HALVARD_ROLE=<role> <harness>`, and the guard reads the pane's role from that variable. A session without it counts as the dev when its harness is the saved dev, and as the lead otherwise.
+Herdr starts each pane as `env HALVARD_ROLE=<role> <harness>` (Codex as `codex --no-daemon`, because its shared background server would run the hooks without the pane's role), and the guard reads the pane's role from that variable. A session without it counts as the dev when its harness is the saved dev, and as the lead otherwise.
 
 Start a team task with `task-start --team`. It copies the saved team, with the task's branch and base, into `~/.halvard/logs/<repo>/<task>/team.json`, where agents cannot edit it, and the guard enforces the roles while that branch is checked out. Task files do not decide it: an edited `branch` or `mode` in one leaves the rule in place. A marker that does not read stops edits on its branch until you fix or remove it. Marking the task done removes its marker. In a team task only the dev changes repository files; the lead may still edit task notes, and the reviewer edits nothing. Shell commands are not mapped to the files they change, so they are not checked. A task started without `--team` is solo, whatever its task file says.
 
-Commit, merge, push and publish always come to you. `team show` prints the saved team. `team set --dev claude` changes only the roles you name; it asks before it writes, like any edit to `.halvard.json`.
+Commit, merge, push and publish always come to you. `team show` prints the saved team. `team panes` prints the Herdr app terminal of each role the summon started, from the newest session events that name a role, and reports a role missing when `herdr-core` answers and no longer runs its terminal; without an answer from `herdr-core` it prints the logged terminals unchecked. `team summon --task <file>` opens the hall from any Herdr app or herdr pane and gives the new lead the task file as its first message; `halvard-team` runs it when it starts in a pane that is not a lead. `team set --dev claude` changes only the roles you name; it asks before it writes, like any edit to `.halvard.json`.
 
 ## Task workspace
 

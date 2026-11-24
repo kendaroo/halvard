@@ -47,3 +47,11 @@ after(() => {
   }
   rmSync(data, { recursive: true, force: true });
 });
+
+// A suite run inside a Herdr app pane must not scope team lookups to that pane's tab.
+const previousTerminal = process.env.HC_TERMINAL_ID;
+delete process.env.HC_TERMINAL_ID;
+
+after(() => {
+  if (previousTerminal !== undefined) process.env.HC_TERMINAL_ID = previousTerminal;
+});

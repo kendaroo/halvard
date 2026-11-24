@@ -8,7 +8,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { exec, focused, panes, readTextFile, run, setShared, shared, spaces, theme, watchFolder } from "herdr";
+import { exec, focused, nextCommand, panes, readTextFile, run, setShared, shared, spaces, theme, watchFolder } from "herdr";
 import * as fs from "fs/promises";
 import { FEED, appendEvents, summarize, terminalVerdicts, verdicts, watchShown } from "./log.js";
 import { readTeam, summon } from "./summon.js";
@@ -137,6 +137,14 @@ export default class Watch extends View {
     this.remote = false;
     this.message = null;
     this.summoning = false;
+    // The time of the last summon request taken, so a request opens one hall.
+    this.requested = null;
+    // `halvard team summon` runs `herdr-app do halvard-watch.summon`.
+    cx.spawn(async (cx) => {
+      for (;;) {
+        if ((await nextCommand()) === "summon") await this.summonRequested(cx);
+      }
+    });
     cx.spawn(async (cx) => {
       const r = await exec("sh", ["-c", 'printf %s "${HALVARD_DATA:-$HOME/.halvard}"']);
       this.logs = `${r.stdout}/logs`;
@@ -382,18 +390,39 @@ export default class Watch extends View {
     if (JSON.stringify(status) !== JSON.stringify(current)) setShared("halvard.status", status);
   }
 
-  // One summon at a time: a second would take the first one's new panes for its own.
-  async summonHall(cx) {
-    const root = this.root;
+  // One summon at a time: a second would take the first one's new panes for its own. A task
+  // becomes the lead's first message.
+  async summonHall(cx, task = null, root = this.root) {
     if (!root || this.summoning) return;
     this.summoning = true;
     this.message = null;
     cx.notify();
     try {
-      this.message = await summon(root, cx);
+      this.message = await summon(root, cx, task);
     } finally {
       this.summoning = false;
     }
+  }
+
+  // Command arguments do not reach a mod, so `halvard team summon` leaves the lead's first
+  // message in summon.json in the focused repository's log folder. A request older than a
+  // minute is ignored, so a stale file never opens a hall.
+  async summonRequested(cx) {
+    // `team summon` creates the log folder just before it sends the command, so the
+    // repository's first summon can arrive before the watchtower has found that folder. The
+    // lookup stays local: this.dir changes only where the log watchers start. The root is taken
+    // once, so a focus change during the reads cannot open another repository's hall.
+    const root = this.root;
+    const dir = this.dir ?? (root && this.logs ? await logDir(this.logs, root) : null);
+    if (!dir) return;
+    let request = null;
+    try {
+      request = JSON.parse((await readTextFile(`${dir}/summon.json`)) ?? "null");
+    } catch {}
+    if (typeof request?.task !== "string" || typeof request.at !== "number") return;
+    if (request.at === this.requested || Math.abs(Date.now() - request.at) > 60000) return;
+    this.requested = request.at;
+    await this.summonHall(cx, request.task, root);
   }
 
   mascot(t, mood, s) {

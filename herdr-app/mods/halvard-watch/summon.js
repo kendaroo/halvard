@@ -9,9 +9,7 @@
 // headers. A hall whose lead pane is still open in the repository is focused, not reopened.
 
 import { focused, panes, readTextFile, run, setShared, shared } from "herdr";
-import { validTeam } from "./rules.js";
-
-const argv = (role, harness) => ["env", `HALVARD_ROLE=${role}`, harness];
+import { paneArgv as argv, validTeam } from "./rules.js";
 
 export const TEAM_HELP = "halvard team set --lead <harness> --dev <harness> --reviewer <harness>";
 
@@ -30,8 +28,9 @@ export async function readTeam(root) {
 
 const inside = (root) => (pane) => pane.cwd === root || pane.cwd?.startsWith(`${root}/`);
 
-// Returns null when the hall opened or was already open, else what stopped it.
-export async function summon(root, cx) {
+// Returns null when the hall opened or was already open, else what stopped it. A task becomes
+// the new lead's first message.
+export async function summon(root, cx, task = null) {
   const team = await readTeam(root);
   if (!team) return `This repository has no valid team. Save one with: ${TEAM_HELP}`;
 
@@ -39,7 +38,9 @@ export async function summon(root, cx) {
   const roles = Object.fromEntries(
     Object.entries(shared("halvard.roles") ?? {}).filter(([pane]) => live.some((p) => p.pane === pane)),
   );
-  const open = live.find((p) => roles[p.pane] === "lead" && inside(root)(p));
+  // The button focuses an open hall. A summon with a task opens a new hall, so the task
+  // reaches a lead; the newest hall's panes then win in `halvard team panes`.
+  const open = !task && live.find((p) => roles[p.pane] === "lead" && inside(root)(p));
   if (open) {
     run("pane.focus", { pane: open.pane });
     return null;
@@ -71,7 +72,11 @@ export async function summon(root, cx) {
     return newPane("terminal.open", { argv: argv(role, harness), folder: root, place }, hall);
   };
 
-  const lead = await newPane("tab.new", { name: "hall", folder: root, argv: argv("lead", team.lead) }, null);
+  const lead = await newPane(
+    "tab.new",
+    { name: "hall", folder: root, argv: argv("lead", team.lead), ...(task ? { task } : {}) },
+    null,
+  );
   if (!lead) return `Herdr did not open the hall tab. Is ${team.lead} installed and on PATH?`;
   hall = panes().find((p) => p.pane === lead)?.tab ?? null;
   roles[lead] = "lead";
