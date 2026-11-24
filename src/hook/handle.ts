@@ -119,7 +119,7 @@ function runnerKind(call: ParsedCommand | null, key: string, harness: string) {
     return call.flags.author === harness && call.flags['gate-session'] === key ? 'review' : 'write';
   }
   if (READ_VERBS.includes(call.verb)) return 'read';
-  if (call.verb === 'team' && call.positional[0] === 'show') return 'read';
+  if (call.verb === 'team' && ['show', 'panes'].includes(call.positional[0] ?? '')) return 'read';
   if (call.verb === 'metrics' && !call.flags.snapshot) return 'read';
   if (call.verb === 'task-start') return 'branch';
   // The journal writes only the personal vault and history-clean only harness histories.
@@ -298,7 +298,16 @@ async function decide(name: string | undefined, raw: unknown): Promise<HookResul
   }
   const call = runnerCall(action, root);
   const wrapped = wrapperCall(action, key, harness, config, root);
-  const runner = wrapped?.own ? 'review' : wrapped ? 'write' : runnerKind(call, key, harness);
+  // A redirect writes a file whatever the runner does, so the guard judges the call as a
+  // shell write; the call keeps its own approvals, such as team set's.
+  const redirected = action.kind === 'shell' && parseShell(action.command).redirects;
+  const runner = redirected
+    ? null
+    : wrapped?.own
+      ? 'review'
+      : wrapped
+        ? 'write'
+        : runnerKind(call, key, harness);
   const modules = await extensions(project);
 
   if (!pre) return postToolUse(project, harness, payload, action, call, wrapped?.task, modules);

@@ -42,6 +42,7 @@ const help = `halvard commands (<harness> is claude or codex):
                                     Commit the vault, and push it when journal.push is true; with a baseline,
                                     only what changed since that scan
   team show                        Print this repository's Herdr team
+  team panes                       Print the Herdr app terminal of each summoned role
   team set --lead <harness> --dev <harness> --reviewer <harness>
            [--watch on|off] [--nudge on|off] [--approve reads-edits-gate|none]
                                     Save the team in .halvard.json
@@ -84,10 +85,11 @@ try {
         );
         break;
       case 'team': {
-        const { setTeam, showTeam } = await import('../src/workflow/team.ts');
+        const { setTeam, showTeam, teamPanes } = await import('../src/workflow/team.ts');
         if (positional[0] === 'show') print(showTeam(process.cwd()));
         else if (positional[0] === 'set') print(setTeam(process.cwd(), flags));
-        else throw new Error('team takes show or set');
+        else if (positional[0] === 'panes') print(teamPanes(process.cwd()));
+        else throw new Error('team takes show, set or panes');
         break;
       }
       case 'retro-events': {

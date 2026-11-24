@@ -10,6 +10,8 @@ import test from 'node:test';
 import { teamConfig } from '../src/project/config.ts';
 import { loadProject } from '../src/project/project.ts';
 import { handle } from '../src/hook/handle.ts';
+import { writeEvent } from '../src/events.ts';
+import { teamPanes } from '../src/workflow/team.ts';
 
 const runner = fileURLToPath(new URL('../bin/halvard.ts', import.meta.url));
 
@@ -123,6 +125,81 @@ test('the guard reads team show freely and asks before team set', async (t) => {
     });
   assert.deepEqual(await call(`node ${runner} team show`), {});
   const set = await call(`node ${runner} team set --lead claude --dev codex --reviewer claude`);
+  assert.equal(set.decision, 'ask');
+  assert.match(set.reason!, /changes the team/);
+});
+
+const session = (root: string, terminal: string | null, role: string | null) =>
+  writeEvent(root, 'session', { harness: 'claude', repoLevel: true, terminal, role });
+
+test('team panes maps each role to its newest terminal and ignores panes without a role', (t) => {
+  const root = repo(t);
+  session(root, 't1', 'lead');
+  session(root, 't2', 'dev');
+  session(root, 't3', 'reviewer');
+  // A pane opened outside the summon, and a session outside Herdr, name no role.
+  session(root, 't4', null);
+  session(root, null, 'dev');
+  // A re-summon writes newer events for the same roles.
+  session(root, 't5', 'dev');
+  assert.deepEqual(teamPanes(root, null), { lead: 't1', dev: 't5', reviewer: 't3' });
+});
+
+test('team panes reports a closed newest pane as missing, never an older live one', (t) => {
+  const root = repo(t);
+  session(root, 't1', 'lead');
+  session(root, 't2', 'dev');
+  session(root, 't3', 'reviewer');
+  session(root, 't5', 'dev');
+  assert.deepEqual(teamPanes(root, new Set(['t1', 't2', 't3', 't5'])), {
+    lead: 't1',
+    dev: 't5',
+    reviewer: 't3',
+  });
+  // The second hall's dev closed; the first hall's dev still runs but is not this hall's.
+  assert.throws(() => teamPanes(root, new Set(['t1', 't2', 't3'])), /no live dev pane/);
+});
+
+test('team panes names every missing role together and the fix', (t) => {
+  const root = repo(t);
+  assert.throws(
+    () => teamPanes(root, null),
+    /no live lead, dev, reviewer pane in this repository's run log; close the hall tab, then press Summon the hall/,
+  );
+  session(root, 't1', 'lead');
+  session(root, 't2', 'dev');
+  session(root, 't3', null);
+  assert.throws(() => teamPanes(root, new Set(['t1', 't3'])), /no live dev, reviewer pane/);
+});
+
+test('the guard runs team panes as a read on a protected branch, but not a redirect', async (t) => {
+  const root = repo(t);
+  execFileSync('git', ['checkout', '-q', 'main'], { cwd: root });
+  const call = (command: string) =>
+    handle('claude', {
+      cwd: root,
+      session_id: 'team-panes',
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Bash',
+      tool_input: { command },
+      permission_mode: 'plan',
+    });
+  assert.deepEqual(await call(`node ${runner} team panes`), {});
+  assert.deepEqual(await call(`node ${runner} team panes 2>&1`), {});
+  for (const command of [`node ${runner} team panes > panes.json`, `node ${runner} team show >x`]) {
+    assert.equal((await call(command)).decision, 'deny', command);
+  }
+});
+
+test('a redirect keeps team set asking on a working branch', async (t) => {
+  const root = repo(t);
+  const set = await handle('claude', {
+    cwd: root,
+    session_id: 'team-set-redirect',
+    hook_event_name: 'PreToolUse',
+    tool_name: 'Bash',
+    tool_input: { command: `node ${runner} team set --watch off > team.json` },
+  });
   assert.equal(set.decision, 'ask');
   assert.match(set.reason!, /changes the team/);
 });

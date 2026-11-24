@@ -9,9 +9,7 @@
 // headers. A hall whose lead pane is still open in the repository is focused, not reopened.
 
 import { focused, panes, readTextFile, run, setShared, shared } from "herdr";
-import { validTeam } from "./rules.js";
-
-const argv = (role, harness) => ["env", `HALVARD_ROLE=${role}`, harness];
+import { paneArgv as argv, validTeam } from "./rules.js";
 
 export const TEAM_HELP = "halvard team set --lead <harness> --dev <harness> --reviewer <harness>";
 
