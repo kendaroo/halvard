@@ -110,7 +110,7 @@ const READ_VERBS = [
   'history-digest',
   'retro-events',
 ];
-const JOURNAL_VERBS = ['journal-init', 'journal-ingest', 'journal-commit'];
+const JOURNAL_VERBS = ['journal-init', 'journal-ingest', 'journal-scan', 'journal-commit'];
 
 function runnerKind(call: ParsedCommand | null, key: string, harness: string) {
   if (!call) return null;
