@@ -26,7 +26,17 @@ Run `node <plugin-root>/bin/halvard.ts team show`. When `team` is `null`, ask th
 
 Save with `node <plugin-root>/bin/halvard.ts team set --lead <harness> --dev <harness> --reviewer <harness> --watch on|off --nudge on|off --approve reads-edits-gate|none`. It changes workflow configuration, so it asks the user, and it cannot run on a protected branch: create the task branch first. When a team is saved, show it and ask whether to keep it.
 
-"Summon the hall" in the Herdr app opens the three panes, each started as `env HALVARD_ROLE=<role> <harness>` (Codex as `codex --no-daemon`). Halvard reads the role from that variable, so this session must be the lead pane. If `HALVARD_ROLE` is not `lead`, tell the user to start this skill in the lead's pane, and stop.
+## Launch the hall
+
+Each hall pane starts with `HALVARD_ROLE=<role>` in its environment, and Codex starts as `codex --no-daemon`. Halvard reads the role from that variable, and an agent cannot set its own. So only a pane that the hall started can be the lead.
+
+Run `printenv HALVARD_ROLE`. If it prints `lead`, this pane is the lead: continue with [Preflight](#preflight). Otherwise this pane only launches the hall:
+
+1. Write the user's task, in the user's words, to `<workspace root>/<repository folder name>/<writer>-team-task.md`. The workspace root is `~/.halvard/workspace` unless `HALVARD_WORKSPACE` is set. The writer is the value of `HALVARD_ROLE` when it is set (`dev` or `reviewer`), else your harness name (`claude` or `codex`). The guard lets each pane write only files with its own prefix.
+2. Run `node <plugin-root>/bin/halvard.ts team summon --task <that file>`. In a Herdr app pane, the watchtower opens the hall, as the "Summon the hall" button does. In a herdr pane, the command opens a `hall` tab with the three panes. The new lead pane gets `use halvard-team. Task: <file>` as its first message.
+3. Tell the user the lead pane that the command printed, and stop. The lead runs the team from there.
+
+If `team summon` fails, report its message and stop.
 
 ## Preflight
 
@@ -37,6 +47,12 @@ Confirm pane-text reading works with `herdr agent read <name> --source visible`.
 ## Herdr app panes
 
 The Herdr app runs its terminals on herdr-core. The herdr CLI cannot reach them. Each terminal has an address such as `t5f`. herdr-core has no rename, so use the addresses as the pane names.
+
+A Codex pane logs its role only after its first message. Before the app preflight, send each Codex worker of this hall one short message:
+
+1. Run `herdr-core get $HC_TERMINAL_ID --json`. Read the label `herdr.tab`.
+2. Run `herdr-core ls --label herdr.tab=<tab> --json`. It lists the terminals of this hall.
+3. For each other terminal whose `agent` is `codex` and whose `status` is `idle`, run `herdr-core send <t> "Reply with OK." --if idle --wait --timeout 60`.
 
 App preflight. Report every failed item together in one message:
 

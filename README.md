@@ -32,7 +32,7 @@ Open one agent in the repository and describe the task, or call `/halvard`. The 
 
 ## Team with Herdr
 
-For multi-file changes, open the Halvard app in Herdr and press "Summon the hall". It opens three panes: the lead, the dev and the reviewer, each running Claude Code or Codex. With two harnesses one fills two roles, and the dev is never its own reviewer. Ask the lead's pane for `halvard-team`; it drives the other panes through Herdr's `herdr-core`. The lead writes the brief, the dev implements, and the reviewer reviews in its own pane. Commits still wait for your yes.
+For multi-file changes, ask any pane in Herdr for `halvard-team` with your task, or press "Summon the hall" in the Halvard app. Halvard opens three panes: the lead, the dev and the reviewer, each running Claude Code or Codex. With two harnesses one fills two roles, and the dev is never its own reviewer. Ask the lead's pane for `halvard-team`; it drives the other panes through Herdr's `herdr-core`. The lead writes the brief, the dev implements, and the reviewer reviews in its own pane. Commits still wait for your yes.
 
 ## Factory
 

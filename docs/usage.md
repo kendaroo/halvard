@@ -22,8 +22,8 @@ Skills you call yourself: `halvard-bootstrap` to give a new repository its stack
 
 Use the Herdr team for multi-file changes where a separate lead and a reviewer pane are worth the coordination. For docs or one-file fixes, solo is faster.
 
-1. Open the Halvard app in Herdr and press "Summon the hall". It opens three panes in the repository: the lead on the left, the dev to its right and the reviewer under the dev. Each starts as `env HALVARD_ROLE=<role> <harness>`, with Codex as `codex --no-daemon` so its hooks run in its own pane.
-2. In the lead's pane, ask for the team and give the task, for example: "use halvard-team. Task: ...".
+1. In any pane of the repository, in the Herdr app or in herdr, ask for the team and give the task, for example: "use halvard-team. Task: ...". That pane runs `halvard team summon`, which opens the hall: three panes in the repository, the lead on the left, the dev to its right and the reviewer under the dev. In the Herdr app the watchtower opens it, as its "Summon the hall" button does; in herdr the command opens a `hall` tab itself. Each pane starts with its `HALVARD_ROLE`, and Codex as `codex --no-daemon` so its hooks run in its own pane.
+2. The new lead pane gets the task as its first message and takes over. The pane you asked in only launched the hall.
 3. The first time in a repository, the lead asks who leads, who develops and who reviews, each `claude` or `codex`, and how far it may go with the other panes. A common team: Claude leads and reviews, Codex develops. The reviewer is never the dev. The answers are saved in the `team` section of `.halvard.json`.
 4. The lead runs preflight, creates the branch and task with `task-start --team`, and briefs the dev. From then on only the dev's pane changes repository files.
 5. The dev runs the gate as its last action and reports its session key. The lead briefs the reviewer, which writes `reviewer-verdict-round1.json` in the task workspace, and records it with `review ... --pane`.

@@ -43,6 +43,8 @@ const help = `halvard commands (<harness> is claude or codex):
                                     only what changed since that scan
   team show                        Print this repository's Herdr team
   team panes                       Print the Herdr app terminal of each summoned role
+  team summon --task <file>        Open the hall in this Herdr app or herdr pane; the new lead
+                                    gets the task file as its first message
   team set --lead <harness> --dev <harness> --reviewer <harness>
            [--watch on|off] [--nudge on|off] [--approve reads-edits-gate|none]
                                     Save the team in .halvard.json
@@ -85,11 +87,15 @@ try {
         );
         break;
       case 'team': {
-        const { setTeam, showTeam, teamPanes } = await import('../src/workflow/team.ts');
+        const { setTeam, showTeam, summonTeam, teamPanes } =
+          await import('../src/workflow/team.ts');
         if (positional[0] === 'show') print(showTeam(process.cwd()));
         else if (positional[0] === 'set') print(setTeam(process.cwd(), flags));
         else if (positional[0] === 'panes') print(teamPanes(process.cwd()));
-        else throw new Error('team takes show, set or panes');
+        else if (positional[0] === 'summon') {
+          if (typeof flags.task !== 'string') throw new Error('team summon needs --task <file>');
+          print(await summonTeam(process.cwd(), flags.task));
+        } else throw new Error('team takes show, set, panes or summon');
         break;
       }
       case 'retro-events': {

@@ -122,8 +122,10 @@ function runnerKind(call: ParsedCommand | null, key: string, harness: string) {
   if (call.verb === 'team' && ['show', 'panes'].includes(call.positional[0] ?? '')) return 'read';
   if (call.verb === 'metrics' && !call.flags.snapshot) return 'read';
   if (call.verb === 'task-start') return 'branch';
-  // The journal writes only the personal vault and history-clean only harness histories.
+  // The journal writes only the personal vault, history-clean only harness histories, and
+  // team summon only the run log's summon request before it opens panes.
   if (JOURNAL_VERBS.includes(call.verb) || call.verb === 'history-clean') return 'outside';
+  if (call.verb === 'team' && call.positional[0] === 'summon') return 'outside';
   return 'write';
 }
 
@@ -367,6 +369,20 @@ async function decide(name: string | undefined, raw: unknown): Promise<HookResul
         decision: 'deny',
         reason:
           'The journal writes, commits and pushes your vault. Run it outside plan, review and factory runs.',
+      };
+    }
+    // Any segment that runs team summon counts, so a chain cannot carry it past the refusal.
+    const summons = parseShell(action.command).segments.some((words) => {
+      const w = program(words);
+      return w.some(
+        (word, i) =>
+          /(?:^|\/)halvard(?:\.ts)?$/.test(word) && w[i + 1] === 'team' && w[i + 2] === 'summon',
+      );
+    });
+    if (summons && (readonlyMode(payload) || factoryRun())) {
+      return {
+        decision: 'deny',
+        reason: 'team summon starts new agent panes. Run it outside plan, review and factory runs.',
       };
     }
   }
