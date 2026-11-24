@@ -15,6 +15,7 @@ import {
   statSync,
   symlinkSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -44,6 +45,7 @@ import {
   repositoryIdentity,
   retroEntries,
   retroHeading,
+  scanJournal,
 } from '../src/extras/journal.ts';
 import { retroEvents } from '../src/extras/retro.ts';
 
@@ -1093,4 +1095,341 @@ test('journal-commit stages deleted journal paths', (t) => {
   rmSync(join(path, 'personal'), { recursive: true });
   assert.ok(commitVault('drop personal').commit);
   assert.equal(git(path, ['ls-files', 'personal', 'AGENTS.md']).trim(), '');
+});
+
+test('an ingest with nothing new writes no log line and says so', (t) => {
+  const parent = temp(t, 'journal-noop-');
+  const root = repo(t, parent);
+  const path = vault(t, { spaces: { work: [parent] }, source: 'docs/tickets' });
+  mkdirSync(join(root, 'docs/tickets/VIS-1'), { recursive: true });
+  writeFileSync(join(root, 'docs/tickets/VIS-1/plan.md'), 'plan\n');
+  assert.deepEqual(ingestTask(root, 'VIS-1').copied, ['docs/tickets/VIS-1/plan.md']);
+  const log = () => readFileSync(join(path, 'work/log.md'), 'utf8');
+  const before = log();
+  const again = ingestTask(root, 'VIS-1');
+  assert.deepEqual(again.copied, []);
+  assert.match((again as { note?: string }).note ?? '', /nothing new/);
+  assert.equal(log(), before);
+  // The claim is still checked when nothing is new.
+  writeFileSync(join(path, 'work/raw/journals/shop/VIS-1/halvard/repository'), 'other\n');
+  assert.throws(() => ingestTask(root, 'VIS-1'), /from another repository/);
+});
+
+test('journal-scan lists what changed, skips the vault, and records a baseline', (t) => {
+  const parent = temp(t, 'journal-scan-');
+  const root = repo(t, parent);
+  const path = vault(t, { source: 'docs/tickets' });
+  // The vault's own folder is a space folder too, and must not be scanned as a source.
+  personal(t, { vault: path, spaces: { work: [parent, dirname(path)] }, source: 'docs/tickets' });
+  commitVault('init');
+  mkdirSync(join(path, 'docs/tickets/VIS-9'), { recursive: true });
+  writeFileSync(join(path, 'docs/tickets/VIS-9/x.md'), 'in the vault\n');
+  mkdirSync(join(root, 'docs/tickets/VIS-1'), { recursive: true });
+  writeFileSync(join(root, 'docs/tickets/VIS-1/plan.md'), 'plan\n');
+  writeFileSync(join(root, 'docs/tickets/VIS-2-qa.md'), 'qa\n');
+  writeFileSync(join(root, 'docs/tickets/README.md'), 'not a ticket\n');
+  // A ticket whose notes cannot be planned is reported, not fatal.
+  mkdirSync(join(root, 'docs/tickets/VIS-3/halvard'), { recursive: true });
+  writeFileSync(join(root, 'docs/tickets/VIS-3/halvard/x.md'), 'x\n');
+  const first = scanJournal();
+  assert.deepEqual(
+    first.tickets.map((ticket) => [ticket.task, ticket.fresh, ticket.changed]),
+    [
+      ['VIS-1', true, ['docs/tickets/VIS-1/plan.md']],
+      ['VIS-2', true, ['docs/tickets/VIS-2-qa.md']],
+    ],
+  );
+  assert.deepEqual(
+    first.skipped.map((entry) => entry.task),
+    ['VIS-3'],
+  );
+  assert.match(first.skipped[0]!.reason, /keeps for Halvard's own files/);
+  assert.ok(existsSync(join(workspaceRoot(), 'journal', `baseline-${first.baseline}.json`)));
+  // Scanning writes nothing to the vault.
+  assert.equal(existsSync(join(path, 'work/raw/journals/shop')), false);
+  rmSync(join(root, 'docs/tickets/VIS-3'), { recursive: true });
+  ingestTask(root, 'VIS-1');
+  ingestTask(root, 'VIS-2');
+  assert.deepEqual(scanJournal().tickets, []);
+  writeFileSync(join(root, 'docs/tickets/VIS-1/plan.md'), 'plan v2\n');
+  const later = scanJournal();
+  assert.deepEqual(
+    later.tickets.map((ticket) => [ticket.task, ticket.fresh, ticket.changed]),
+    [['VIS-1', false, ['docs/tickets/VIS-1/plan.md']]],
+  );
+  // A vault copy newer than the repository's note is flagged, so an older note never
+  // silently replaces it.
+  const copy = join(path, 'work/raw/journals/shop/VIS-1/plan.md');
+  utimesSync(join(root, 'docs/tickets/VIS-1/plan.md'), new Date(2020, 0, 1), new Date(2020, 0, 1));
+  assert.deepEqual(scanJournal().tickets[0]!.vaultNewer, ['docs/tickets/VIS-1/plan.md']);
+  utimesSync(copy, new Date(2019, 0, 1), new Date(2019, 0, 1));
+  assert.deepEqual(scanJournal().tickets[0]!.vaultNewer, []);
+  // A journaled task whose notes left the repository is quietly left alone.
+  rmSync(join(root, 'docs/tickets/VIS-2-qa.md'));
+  assert.deepEqual(
+    scanJournal().skipped.map((entry) => entry.task),
+    [],
+  );
+});
+
+test('journal-commit with a baseline commits only what changed since the scan', (t) => {
+  const path = vault(t);
+  commitVault('init');
+  writeFileSync(join(path, 'personal/wiki/theirs.md'), 'left by another session\n');
+  const { baseline } = scanJournal();
+  writeFileSync(join(path, 'personal/wiki/mine.md'), 'written by the sync\n');
+  const result = commitVault('sync', undefined, { baseline });
+  assert.ok(result.commit);
+  assert.deepEqual(result.leftOut, ['personal/wiki/theirs.md']);
+  assert.match(
+    git(path, ['show', '--name-only', '--format=', 'HEAD']),
+    /^personal\/wiki\/mine\.md\n$/,
+  );
+  assert.match(git(path, ['status', '--porcelain']), /\?\? personal\/wiki\/theirs\.md/);
+  assert.equal(existsSync(join(workspaceRoot(), 'journal', `baseline-${baseline}.json`)), false);
+  // A file dirty before the scan that the sync changed again is left to the user.
+  const second = scanJournal().baseline;
+  writeFileSync(join(path, 'personal/wiki/theirs.md'), 'changed during the sync\n');
+  const head = git(path, ['rev-parse', 'HEAD']);
+  assert.throws(
+    () => commitVault('sync', undefined, { baseline: second }),
+    /uncommitted before the sync changed again \(personal\/wiki\/theirs\.md\)/,
+  );
+  assert.equal(git(path, ['rev-parse', 'HEAD']), head);
+  assert.throws(
+    () => commitVault('x', undefined, { baseline: '../../etc' }),
+    /id journal-scan printed/,
+  );
+  assert.throws(() => commitVault('x', undefined, { baseline: '0123456789ab' }), /no baseline/);
+});
+
+test('journal-commit refuses lines that look like secrets unless allowed', (t) => {
+  const path = vault(t);
+  commitVault('init');
+  const token = `ghp_${'a'.repeat(36)}`;
+  writeFileSync(join(path, 'personal/wiki/new.md'), `# Note\ntoken ${token}\n`);
+  const head = git(path, ['rev-parse', 'HEAD']);
+  assert.throws(
+    () => commitVault('leak'),
+    (err: Error) =>
+      /personal\/wiki\/new\.md:2 \(GitHub token\)/.test(err.message) &&
+      !err.message.includes(token),
+  );
+  assert.equal(git(path, ['rev-parse', 'HEAD']), head);
+  assert.equal(git(path, ['diff', '--cached', '--name-only']), '');
+  rmSync(join(path, 'personal/wiki/new.md'));
+  // In a tracked file only the added lines count, with their line numbers.
+  writeFileSync(join(path, 'personal/wiki/page.md'), 'one\ntwo\n');
+  commitVault('page');
+  writeFileSync(join(path, 'personal/wiki/page.md'), `one\ntwo\nkey AKIA${'B'.repeat(16)}\n`);
+  assert.throws(() => commitVault('leak'), /personal\/wiki\/page\.md:3 \(AWS access key\)/);
+  writeFileSync(join(path, 'personal/wiki/page.md'), `one\ntwo\nsts ASIA${'C'.repeat(16)}\n`);
+  assert.throws(() => commitVault('leak'), /personal\/wiki\/page\.md:3 \(AWS access key\)/);
+  assert.ok(commitVault('allowed', undefined, { allowSecrets: true }).commit);
+});
+
+test('a baseline commit leaves earlier staged work staged and pushes past unstaged edits', (t) => {
+  const dir = temp(t, 'journal-baseline-push-');
+  const remote = join(dir, 'remote.git');
+  git(dir, ['init', '-q', '--bare', remote]);
+  const path = vault(t);
+  personal(t, { vault: path, push: true, remote });
+  writeFileSync(join(path, 'personal/wiki/staged.md'), 'v1\n');
+  assert.equal(commitVault('init').pushed, true);
+  // Work another session left: one edit staged, one tracked edit unstaged.
+  writeFileSync(join(path, 'personal/wiki/staged.md'), 'v2 staged\n');
+  git(path, ['add', 'personal/wiki/staged.md']);
+  writeFileSync(join(path, 'personal/wiki/now.md'), 'unstaged edit\n');
+  const { baseline } = scanJournal();
+  writeFileSync(join(path, 'personal/wiki/mine.md'), 'the sync wrote this\n');
+  const result = commitVault('sync', undefined, { baseline });
+  assert.equal(result.pushed, true);
+  assert.deepEqual(git(path, ['show', '--name-only', '--format=', 'HEAD']).trim().split('\n'), [
+    'personal/wiki/mine.md',
+  ]);
+  assert.deepEqual([...result.leftOut!].sort(), [
+    'personal/wiki/now.md',
+    'personal/wiki/staged.md',
+  ]);
+  assert.equal(git(path, ['diff', '--cached', '--name-only']).trim(), 'personal/wiki/staged.md');
+  assert.equal(readFileSync(join(path, 'personal/wiki/now.md'), 'utf8'), 'unstaged edit\n');
+  assert.match(git(remote, ['log', '--oneline', '-1', result.branch!]), /sync/);
+});
+
+test('the secret check reads an added line that looks like a diff header', (t) => {
+  const path = vault(t);
+  writeFileSync(join(path, 'personal/wiki/qa.md'), 'trace\n');
+  commitVault('qa');
+  writeFileSync(
+    join(path, 'personal/wiki/qa.md'),
+    `trace\n++ curl -H "token ghp_${'c'.repeat(36)}"\n`,
+  );
+  assert.throws(() => commitVault('leak'), /personal\/wiki\/qa\.md:2 \(GitHub token\)/);
+});
+
+test('journal-scan finds a keyed task whose own files changed', (t) => {
+  const parent = temp(t, 'journal-scan-key-');
+  const root = repo(t, parent);
+  vault(t, { spaces: { work: [parent] }, source: 'docs/tickets' });
+  commitVault('init');
+  startTask(root, { id: 'checkout-fix', title: 'Fix', author: 'claude', ticket: 'VIS-42' });
+  mkdirSync(join(root, 'docs/tickets'), { recursive: true });
+  writeFileSync(join(root, 'docs/tickets/VIS-42.md'), 'notes\n');
+  ingestTask(root, 'checkout-fix');
+  assert.deepEqual(scanJournal().tickets, []);
+  writeEvent(root, 'gate', { task: 'checkout-fix', passed: true });
+  const found = scanJournal().tickets;
+  assert.deepEqual(
+    found.map((ticket) => [ticket.task, ticket.changed]),
+    [['checkout-fix', ['logs/checkout-fix/events.jsonl']]],
+  );
+});
+
+test('a push whose remote moved stops rather than rebase around uncommitted work', (t) => {
+  const dir = temp(t, 'journal-moved-');
+  const remote = join(dir, 'remote.git');
+  git(dir, ['init', '-q', '--bare', remote]);
+  const path = vault(t);
+  personal(t, { vault: path, push: true, remote });
+  const init = commitVault('init');
+  // Another machine pushes an unrelated page.
+  const other = join(dir, 'other');
+  git(dir, ['clone', '-q', '-b', init.branch!, remote, other]);
+  writeFileSync(join(other, 'personal/wiki/elsewhere.md'), 'from the other machine\n');
+  git(other, ['add', '.']);
+  git(other, ['commit', '-qm', 'other machine']);
+  git(other, ['push', '-q', 'origin', 'HEAD']);
+  // This machine has a staged and a further unstaged version of one page.
+  writeFileSync(join(path, 'personal/wiki/now.md'), 'staged\n');
+  git(path, ['add', 'personal/wiki/now.md']);
+  writeFileSync(join(path, 'personal/wiki/now.md'), 'unstaged\n');
+  const { baseline } = scanJournal();
+  writeFileSync(join(path, 'personal/wiki/mine.md'), 'the sync wrote this\n');
+  assert.throws(
+    () => commitVault('sync', undefined, { baseline }),
+    /committed locally, but .*the remote moved and the vault has uncommitted changes/,
+  );
+  assert.equal(git(path, ['show', ':personal/wiki/now.md']), 'staged\n');
+  assert.equal(readFileSync(join(path, 'personal/wiki/now.md'), 'utf8'), 'unstaged\n');
+});
+
+test('journal-scan skips a keyed task whose task file is not on this branch', (t) => {
+  const parent = temp(t, 'journal-scan-branch-');
+  const root = repo(t, parent);
+  vault(t, { spaces: { work: [parent] }, source: 'docs/tickets' });
+  commitVault('init');
+  const main = git(root, ['symbolic-ref', '--short', 'HEAD']).trim();
+  startTask(root, { id: 'checkout-fix', title: 'Fix', author: 'claude', ticket: 'VIS-42' });
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-qm', 'task']);
+  ingestTask(root, 'checkout-fix');
+  git(root, ['checkout', '-q', main]);
+  writeEvent(root, 'gate', { task: 'checkout-fix', passed: true });
+  const scan = scanJournal();
+  assert.deepEqual(scan.tickets, []);
+  assert.deepEqual(
+    scan.skipped.map((entry) => entry.task),
+    ['checkout-fix'],
+  );
+  assert.match(scan.skipped[0]!.reason, /task file for VIS-42 is not in this checkout/);
+});
+
+test('a baseline commit stages the deletion of a tracked root file', (t) => {
+  const path = vault(t);
+  writeFileSync(join(path, 'AGENTS.md'), 'agents\n');
+  commitVault('init');
+  const { baseline } = scanJournal();
+  rmSync(join(path, 'AGENTS.md'));
+  const result = commitVault('drop agents', undefined, { baseline });
+  assert.ok(result.commit);
+  assert.match(git(path, ['show', '--name-status', '--format=', 'HEAD']), /^D\tAGENTS\.md/m);
+});
+
+test('journal-scan syncs a local task that reuses the id of an older keyed task', (t) => {
+  const parent = temp(t, 'journal-scan-reuse-');
+  const root = repo(t, parent);
+  vault(t, { spaces: { work: [parent] }, source: 'docs/tickets' });
+  commitVault('init');
+  const main = git(root, ['symbolic-ref', '--short', 'HEAD']).trim();
+  startTask(root, { id: 'release-check', title: 'Old', author: 'claude', ticket: 'VIS-42' });
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-qm', 'keyed task']);
+  ingestTask(root, 'release-check');
+  git(root, ['checkout', '-q', main]);
+  git(root, ['branch', '-qD', 'feature/release-check']);
+  startTask(root, { id: 'release-check', title: 'New', author: 'claude' });
+  ingestTask(root, 'release-check');
+  const file = join(root, 'docs/tasks/release-check.md');
+  writeFileSync(file, `${readFileSync(file, 'utf8')}\nMore progress.\n`);
+  const scan = scanJournal();
+  assert.deepEqual(
+    scan.tickets.map((ticket) => [ticket.task, ticket.changed]),
+    [['release-check', ['docs/tasks/release-check.md']]],
+  );
+  assert.deepEqual(
+    scan.skipped.map((entry) => entry.task),
+    ['release-check'],
+  );
+  assert.match(scan.skipped[0]!.reason, /task file for VIS-42 is not in this checkout/);
+});
+
+test('a baseline commit refuses when an earlier dirty file was set back to its commit', (t) => {
+  const path = vault(t);
+  writeFileSync(join(path, 'personal/wiki/page.md'), 'committed\n');
+  commitVault('init');
+  writeFileSync(join(path, 'personal/wiki/page.md'), 'edited before the scan\n');
+  const { baseline } = scanJournal();
+  writeFileSync(join(path, 'personal/wiki/page.md'), 'committed\n');
+  writeFileSync(join(path, 'personal/wiki/mine.md'), 'new\n');
+  assert.throws(
+    () => commitVault('sync', undefined, { baseline }),
+    /uncommitted before the sync changed again \(personal\/wiki\/page\.md\)/,
+  );
+});
+
+test('journal-scan lists a task once when two candidates plan into the same journal', (t) => {
+  const parent = temp(t, 'journal-scan-once-');
+  const root = repo(t, parent);
+  vault(t, { spaces: { work: [parent] }, source: 'docs/tickets' });
+  commitVault('init');
+  const main = git(root, ['symbolic-ref', '--short', 'HEAD']).trim();
+  startTask(root, { id: 'release-check', title: 'Old', author: 'claude' });
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-qm', 'local task']);
+  ingestTask(root, 'release-check');
+  git(root, ['checkout', '-q', main]);
+  git(root, ['branch', '-qD', 'feature/release-check']);
+  startTask(root, { id: 'release-check', title: 'New', author: 'claude', ticket: 'VIS-42' });
+  ingestTask(root, 'release-check');
+  const file = join(root, 'docs/tasks/release-check.md');
+  writeFileSync(file, `${readFileSync(file, 'utf8')}\nMore progress.\n`);
+  assert.deepEqual(
+    scanJournal().tickets.map((ticket) => [ticket.task, ticket.changed]),
+    [['release-check', ['docs/tasks/release-check.md']]],
+  );
+});
+
+test('journal-scan reports folders below its depth instead of missing them silently', (t) => {
+  const parent = temp(t, 'journal-scan-deep-');
+  const deep = join(parent, 'a/b/c/d');
+  mkdirSync(join(deep, 'e'), { recursive: true });
+  vault(t, { spaces: { work: [parent] }, source: 'docs/tickets' });
+  commitVault('init');
+  assert.deepEqual(scanJournal().unscanned, [deep]);
+});
+
+test('journal-scan refuses a vault whose starter files were never committed', (t) => {
+  const parent = temp(t, 'journal-scan-uncommitted-');
+  const root = repo(t, parent);
+  const path = vault(t, { spaces: { work: [parent] }, source: 'docs/tickets' });
+  mkdirSync(join(root, 'docs/tickets/VIS-42'), { recursive: true });
+  writeFileSync(join(root, 'docs/tickets/VIS-42/plan.md'), 'plan\n');
+  // A baseline taken now would hold the starter log.md, which the ingest appends to, so the
+  // sync's own commit would refuse it.
+  assert.throws(() => scanJournal(), /has no commit yet; commit what journal-init created/);
+  commitVault('Create the journal vault');
+  const { baseline } = scanJournal();
+  ingestTask(root, 'VIS-42');
+  assert.ok(commitVault('sync', undefined, { baseline }).commit);
+  assert.equal(git(path, ['status', '--porcelain']), '');
 });

@@ -33,7 +33,8 @@ const commandSpecs: Record<string, { count: number; options?: string[]; required
   'retro-events': { count: 1 },
   'journal-init': { count: 0, options: ['adopt'] },
   'journal-ingest': { count: 1, options: ['adopt-retros'] },
-  'journal-commit': { count: 1 },
+  'journal-scan': { count: 0 },
+  'journal-commit': { count: 1, options: ['baseline', 'allow-secrets'] },
 };
 
 const booleans = new Set([
@@ -45,6 +46,7 @@ const booleans = new Set([
   'pane',
   'adopt',
   'adopt-retros',
+  'allow-secrets',
 ]);
 
 export function options(args: string[], allowed: string[] = []) {

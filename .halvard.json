@@ -3,6 +3,12 @@
   "gate": ["sh", "-c", "npm run format:check && npm test && npm run verify-install"],
   "workflow": {
     "reviewExclude": ["herdr-app/preview.png"],
-    "reviewContext": ["docs/*.md", "skills/**"]
+    "reviewContext": ["docs/*.md", "skills/**"],
+    "reviewExceptions": {
+      "docs/tasks/journal-sync.md": {
+        "maxRound": 8,
+        "reason": "Rounds 2 to 7 blocked on new issues after the previous fixes; rounds 3 to 8 approved by the maintainer 2026-11-24"
+      }
+    }
   }
 }
