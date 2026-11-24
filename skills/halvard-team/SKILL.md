@@ -32,7 +32,7 @@ Each hall pane starts with `HALVARD_ROLE=<role>` in its environment, and Codex s
 
 Run `printenv HALVARD_ROLE`. If it prints `lead`, this pane is the lead: continue with [Preflight](#preflight). Otherwise this pane only launches the hall:
 
-1. Write the user's task, in the user's words, to `<workspace root>/<repository folder name>/<writer>-team-task.md`. The workspace root is `~/.halvard/workspace` unless `HALVARD_WORKSPACE` is set. The writer is the value of `HALVARD_ROLE` when it is set (`dev` or `reviewer`), else your harness name (`claude` or `codex`). The guard lets each pane write only files with its own prefix.
+1. Write the user's task, in the user's words, to `<workspace root>/<repository folder name>/<writer>-team-task-<YYYYMMDD-HHMMSS>.md`, with the current local time. If that file already exists, add one second until the name is free, so two launches do not share a file. The workspace root is `~/.halvard/workspace` unless `HALVARD_WORKSPACE` is set. The writer is the value of `HALVARD_ROLE` when it is set (`dev` or `reviewer`), else your harness name (`claude` or `codex`). The guard lets each pane write only files with its own prefix.
 2. Run `node <plugin-root>/bin/halvard.ts team summon --task <that file>`. In a Herdr app pane, the watchtower opens the hall, as the "Summon the hall" button does. In a herdr pane, the command opens a `hall` tab with the three panes. The new lead pane gets `use halvard-team. Task: <file>` as its first message.
 3. Tell the user the lead pane that the command printed, and stop. The lead runs the team from there.
 

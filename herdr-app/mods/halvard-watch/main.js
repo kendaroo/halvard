@@ -392,8 +392,7 @@ export default class Watch extends View {
 
   // One summon at a time: a second would take the first one's new panes for its own. A task
   // becomes the lead's first message.
-  async summonHall(cx, task = null) {
-    const root = this.root;
+  async summonHall(cx, task = null, root = this.root) {
     if (!root || this.summoning) return;
     this.summoning = true;
     this.message = null;
@@ -409,15 +408,21 @@ export default class Watch extends View {
   // message in summon.json in the focused repository's log folder. A request older than a
   // minute is ignored, so a stale file never opens a hall.
   async summonRequested(cx) {
-    if (!this.dir) return;
+    // `team summon` creates the log folder just before it sends the command, so the
+    // repository's first summon can arrive before the watchtower has found that folder. The
+    // lookup stays local: this.dir changes only where the log watchers start. The root is taken
+    // once, so a focus change during the reads cannot open another repository's hall.
+    const root = this.root;
+    const dir = this.dir ?? (root && this.logs ? await logDir(this.logs, root) : null);
+    if (!dir) return;
     let request = null;
     try {
-      request = JSON.parse((await readTextFile(`${this.dir}/summon.json`)) ?? "null");
+      request = JSON.parse((await readTextFile(`${dir}/summon.json`)) ?? "null");
     } catch {}
     if (typeof request?.task !== "string" || typeof request.at !== "number") return;
     if (request.at === this.requested || Math.abs(Date.now() - request.at) > 60000) return;
     this.requested = request.at;
-    await this.summonHall(cx, request.task);
+    await this.summonHall(cx, request.task, root);
   }
 
   mascot(t, mood, s) {
