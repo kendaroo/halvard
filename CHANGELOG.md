@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+Runner contract 2.
+
+- A runner sets `HALVARD_RUNNER=<command>` for the agents it starts, and the guard denies them any shell command that runs that command, so an agent cannot approve or build jobs through its own runner.
+
 ## 0.1.0
 
 The first release a runner outside this repository can pin, starting with halvard-forge. See [Runner contract](docs/contract.md).

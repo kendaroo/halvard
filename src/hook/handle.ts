@@ -138,6 +138,11 @@ const readonlyMode = (payload: HookPayload) =>
 
 // An unattended run has nobody to answer an approval, so every ask becomes a denial.
 export const unattended = () => process.env.HALVARD_UNATTENDED === '1';
+// The command of the runner that started this agent, when it is a plain name.
+const runnerCommand = () => {
+  const name = process.env.HALVARD_RUNNER;
+  return name && /^[a-z][a-z0-9-]{0,31}$/.test(name) ? name : null;
+};
 const unattendedRun = () => unattended() || process.env.HALVARD_READONLY === '1';
 const UNATTENDED =
   'This is an unattended run: nobody can approve it, and the runner commits, pushes and opens the pull request itself. Do not retry; finish the task and report.';
@@ -349,6 +354,20 @@ async function decide(name: string | undefined, raw: unknown): Promise<HookResul
       return {
         decision: 'deny',
         reason: 'Factory commands run only from your own terminal, never from an agent session.',
+      };
+    }
+    // A runner outside Halvard names its own command for the agents it starts, so they
+    // cannot approve or build jobs through it.
+    const runner = runnerCommand();
+    if (
+      runner &&
+      parseShell(action.command).segments.some((words) =>
+        words.some((word) => new RegExp(`(?:^|/)${runner}(?:\\.ts)?$`).test(word)),
+      )
+    ) {
+      return {
+        decision: 'deny',
+        reason: `${runner} commands run only from your own terminal, never from an agent it started.`,
       };
     }
     // The gate's receipt binds to the tree it saw; inside a pipe, chain or redirect the

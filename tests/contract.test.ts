@@ -42,7 +42,7 @@ test('version prints the package version and the contract number', (t) => {
   const run = halvard(repo(t, null), 'version');
   assert.equal(run.status, 0);
   const pkg = JSON.parse(readFileSync(join(pluginRoot, 'package.json'), 'utf8'));
-  assert.deepEqual(JSON.parse(run.stdout), { version: pkg.version, contract: 1 });
+  assert.deepEqual(JSON.parse(run.stdout), { version: pkg.version, contract: 2 });
 });
 
 test('gate --json exits 0 on a pass and 2 on failed checks, with every step', (t) => {
@@ -142,4 +142,26 @@ test('an unattended run is told so when it writes outside its worktree', async (
     result.reason,
     'An unattended run writes only inside its worktree and task workspace.',
   );
+});
+
+test('an agent cannot run the runner that started it', async (t) => {
+  const root = fixture(t);
+  const bash = (command: string) => call(root, 'claude', 'PreToolUse', 'Bash', { command });
+  const commands = [
+    'forge approve hello --by me',
+    'env -u HALVARD_UNATTENDED forge build',
+    'node /opt/halvard-forge/bin/forge.ts approve hello',
+    'cd /repo && npx forge plan',
+  ];
+  for (const command of commands) assert.equal((await bash(command)).decision, undefined, command);
+  process.env.HALVARD_RUNNER = 'forge';
+  t.after(() => delete process.env.HALVARD_RUNNER);
+  for (const command of commands) {
+    const result = await bash(command);
+    assert.equal(result.decision, 'deny', command);
+    assert.match(result.reason!, /^forge commands run only from your own terminal/);
+  }
+  assert.equal((await bash('ls forged-output')).decision, undefined);
+  process.env.HALVARD_RUNNER = '.*';
+  assert.equal((await bash('ls anything')).decision, undefined);
 });
