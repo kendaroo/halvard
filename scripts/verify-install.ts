@@ -54,7 +54,6 @@ for (const doc of [
   'docs/architecture.md',
   'docs/flow.md',
   'docs/configuration.md',
-  'docs/factory.md',
   'docs/install.md',
   'docs/usage.md',
   'docs/troubleshooting.md',

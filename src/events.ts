@@ -18,7 +18,7 @@ import { privateDirectory } from './state.ts';
 
 // The run log: one JSON line per workflow event, kept for good under ~/.halvard/logs, where
 // agents can read but not write. Solo and team runs write it from the hook and the CLI;
-// a factory run keeps its own event log in its job folder.
+// an unattended run's runner keeps its own event log.
 //
 //   logs/<repo>/events.jsonl          events with no task on the branch, and session starts
 //   logs/<repo>/<task>/events.jsonl   events on a task's branch
@@ -43,8 +43,8 @@ const LINE_LIMIT = 8 * 1024;
 const TASK_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const TEXT_LIMIT = 500;
 
-// A factory run has nobody watching this log and its own job log instead.
-const factoryRun = () =>
+// An unattended run has nobody watching this log, and its runner keeps its own.
+const unattendedRun = () =>
   process.env.HALVARD_UNATTENDED === '1' || process.env.HALVARD_READONLY === '1';
 
 // One folder per repository. A marker names the repository, so two with the same folder
@@ -117,7 +117,7 @@ export function writeEvent(
   } = {},
 ) {
   try {
-    if (factoryRun()) return;
+    if (unattendedRun()) return;
     const { harness, session, branch, task, mode, repoLevel = false, ...rest } = fields;
     const text = (value: unknown) => (typeof value === 'string' ? (clip(value) as string) : null);
     // Task metadata is agent-editable; a task id that is not a slug never becomes a path.

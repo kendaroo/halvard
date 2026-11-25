@@ -4,7 +4,7 @@ export type Raw = Record<string, unknown>;
 
 export type Stage = 'plan' | 'build';
 
-// One headless factory run. The prompt goes on standard input; output names a
+// One headless unattended run. The prompt goes on standard input; output names a
 // last-message file for a host that writes one.
 export interface AgentRequest {
   stage: Stage;
@@ -46,11 +46,11 @@ export interface TranscriptItem {
 export interface Driver {
   name: Harness;
   // The folder in a repository that holds the tool's own settings. Agents change it only
-  // with approval, and a factory change to it is high risk.
+  // with approval, and an unattended change to it is high risk.
   settingsDir?: string;
   // The hook's answer in the shape this host reads.
   output: (event: string | undefined, result: HookResult) => NativeHookOutput;
-  // A headless factory run; the prompt goes on standard input.
+  // A headless unattended run; the prompt goes on standard input.
   agent: {
     command: (request: AgentRequest) => string[];
     result: (stdout: string, output: string) => AgentOutput;

@@ -50,7 +50,7 @@ The Codex plugin also declares a small MCP server, `halvard`, which shows Halvar
    writable_roots = ["/Users/you/.halvard/workspace"]
    ```
 
-   Merge these into any settings you already have, and replace `/Users/you` with your home directory. Grant only `workspace`: the rest of `~/.halvard` holds your settings and factory jobs.
+   Merge these into any settings you already have, and replace `/Users/you` with your home directory. Grant only `workspace`: the rest of `~/.halvard` holds your settings and runner jobs.
 4. Optionally create `~/.halvard/config/personal.json` for personal settings such as the [journal](configuration.md#journal).
 
 Start a new session to check the install. A working install shows "Halvard is active" in the startup context.
@@ -92,4 +92,4 @@ codex plugin remove halvard@ghulando
 codex plugin marketplace remove ghulando
 ```
 
-Restart every session afterwards. Your settings, task workspaces and factory jobs stay in `~/.halvard`; delete that folder to remove them, and remove its workspace entry from `additionalDirectories` and `writable_roots`.
+Restart every session afterwards. Your settings, task workspaces and runner jobs stay in `~/.halvard`; delete that folder to remove them, and remove its workspace entry from `additionalDirectories` and `writable_roots`.

@@ -140,7 +140,8 @@ test('setup proposals keep personal defaults out of the repo; old readCommands a
       readCommands: [['inspect']],
       readOnlyTools: ['x'],
       protectedPaths: [],
+      factory: { parallel: 2 },
     }),
   );
-  assert.doesNotThrow(() => loadProject(root));
+  assert.ok(!('factory' in loadProject(root).config));
 });

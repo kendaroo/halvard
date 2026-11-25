@@ -1,6 +1,6 @@
 # Flow
 
-How to use Halvard, from install to merge, by hand or through the [factory](#factory). VS Code draws the diagrams in the Markdown preview with the Markdown Preview Mermaid Support extension; GitHub draws them as is.
+How to use Halvard, from install to merge, by hand or through a runner ([unattended runs](#unattended-runs)). VS Code draws the diagrams in the Markdown preview with the Markdown Preview Mermaid Support extension; GitHub draws them as is.
 
 ```mermaid
 flowchart TD
@@ -66,22 +66,6 @@ flowchart TD
 
 The empty first commit matters: in a repository without commits, `setup` proposes the current branch as base.
 
-## Factory
+## Unattended runs
 
-The factory runs the same flow for each brief in the backlog folder, without you at the keyboard. You stay at two points: approving plans and merging. See [Factory](factory.md).
-
-```mermaid
-flowchart TD
-    brief["Write backlog/id.md"] --> plan["factory plan: read-only plan run"]
-    plan --> read{"You read plan.md. Approve?"}
-    read -- no --> brief
-    read -- "yes: factory approve id" --> build["factory build: fresh worktree, headless agent, 2 or 3 jobs at once"]
-    build --> gate{"Runner's gate passes?"}
-    gate -- "no, fix pass left" --> build
-    gate -- yes --> review{"Review by the other harness passes?"}
-    review -- "blocked, fix pass left" --> build
-    review -- yes --> ship["task-done, commit, push, draft pull request"]
-    ship --> merge["You review and merge"]
-    gate -- "no, none left" --> parked["Parked with the reason; build again after fixing the brief"]
-    review -- "blocked in round 2" --> parked
-```
+A runner outside this repository, such as halvard-forge, runs the same flow for each brief in a backlog without you at the keyboard, through the [runner contract](contract.md). You stay at two points: approving plans and merging.

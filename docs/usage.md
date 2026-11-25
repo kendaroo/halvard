@@ -1,6 +1,6 @@
 # Usage
 
-Halvard has two parts. The engine is code that runs on every tool call whether or not you mention it. The skills are instructions that tell the agent how to work. Solo, team and factory runs use the same engine and the same skills.
+Halvard has two parts. The engine is code that runs on every tool call whether or not you mention it. The skills are instructions that tell the agent how to work. Solo, team and unattended runs use the same engine and the same skills.
 
 The harness you open writes; the other one reviews. Claude Code's work goes to Codex and Codex's to Claude Code. When the other one is not installed, a fresh, read-only session of the author's harness reviews, and the review records that it was a fallback.
 
@@ -30,10 +30,6 @@ Use the Herdr team for multi-file changes where a separate lead and a reviewer p
 6. You answer only what reaches you: a design choice, an out-of-scope request, a second blocked review, and commit, merge or push.
 
 Requirements: panes from the Herdr app's summon (they carry `HC_TERMINAL_ID`, and the lead talks to the others through `herdr-core`) or herdr panes with `HERDR_ENV=1`, and the task workspace (`~/.halvard/workspace`) writable by both harnesses. After updating Halvard, run `sh scripts/install-herdr.sh --force` again, or the summon keeps starting panes the old way; see [install](install.md#herdr-app-layout). [Configuration](configuration.md#team) has the details.
-
-## Factory
-
-Use the factory for a queue of well-understood tasks that need no conversation. Write each brief as `backlog/<id>.md`, run `halvard factory plan` from your terminal, read each plan, approve it with `halvard factory approve <id>`, and run `halvard factory build`. Up to three tasks build at once, each in its own worktree, and each ends as a draft pull request or a parked job with the reason. See [factory](factory.md).
 
 ## Engine
 

@@ -34,18 +34,10 @@ Open one agent in the repository and describe the task, or call `/halvard`. The 
 
 For multi-file changes, ask any pane in Herdr for `halvard-team` with your task, or press "Summon the hall" in the Halvard app. Halvard opens three panes: the lead, the dev and the reviewer, each running Claude Code or Codex. With two harnesses one fills two roles, and the dev is never its own reviewer. Ask the lead's pane for `halvard-team`; it drives the other panes through Herdr's `herdr-core`. The lead writes the brief, the dev implements, and the reviewer reviews in its own pane. Commits still wait for your yes.
 
-## Factory
+## Unattended runs
 
-The factory works through a backlog folder of Markdown briefs, two or three at a time, from your own terminal:
+Halvard no longer runs a backlog itself. A runner outside this repository, such as halvard-forge, drives the same task, gate and review flow headless through the [runner contract](docs/contract.md), and Halvard's guard keeps its agents in their worktrees.
 
-```sh
-halvard factory plan          # a read-only agent plans each new brief
-halvard factory approve hello # you read backlog plan, then approve it
-halvard factory build         # each approved task builds in its own worktree
-```
-
-Each build runs the gate and a review by the other harness, then opens a draft pull request. Merging stays with you. See [factory](docs/factory.md).
-
-Halvard keeps what it writes for you in one hidden folder, `~/.halvard`: settings, task workspaces, retro logs and factory jobs. See [where Halvard keeps its data](docs/configuration.md#where-halvard-keeps-its-data).
+Halvard keeps what it writes for you in one hidden folder, `~/.halvard`: settings, task workspaces, retro logs and a runner's jobs. See [where Halvard keeps its data](docs/configuration.md#where-halvard-keeps-its-data).
 
 See [usage](docs/usage.md), the [flow diagram](docs/flow.md), [configuration](docs/configuration.md) and the [architecture](docs/architecture.md).

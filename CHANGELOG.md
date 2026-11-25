@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+Runner contract 2, unchanged.
+
+- The factory moved to halvard-forge, which runs on this contract. `halvard factory` now says so and exits 1, `src/factory/` and `docs/factory.md` are gone, and a `factory` key in `.halvard.json` is ignored.
+- `~/.halvard/factory/` stays, guarded as before, for a runner's jobs and worktrees.
+
 ## 0.2.0
 
 Runner contract 2.

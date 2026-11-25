@@ -192,7 +192,7 @@ function reviewedPaths(project: Project, task: Task) {
 }
 
 // A digest of each reviewed path, read straight from the worktree: no Git filter runs and
-// nothing is written to the repository, which a factory mounts read-only. A submodule is
+// nothing is written to the repository, which a runner may mount read-only. A submodule is
 // its checked-out commit plus its status, so edits inside it count.
 export function reviewDigests(project: Project, task: Task) {
   // No prototype, so a path named __proto__ is an ordinary key.

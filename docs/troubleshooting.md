@@ -47,7 +47,3 @@ node <installed-runner> review-recover docs/tasks/task.md
 Recovery checks that the recorded processes are gone, keeps reports and verdicts, and clears the interrupted run. It kills nothing and grants no pass. Rerun the gate and retry the round.
 
 If the launch record has a coordinator PID but no reviewer PID, first confirm by hand that the reviewer and its process group are gone, then run `review-recover <task-file> --stopped-reviewer`. Do not delete private review state or hand off the task to escape failed rounds.
-
-## A factory job parked
-
-`factory status <id>` prints the reason. The step's log is in `~/.halvard/factory/<repo>/jobs/<id>/`. Fix the brief or the environment, then run `factory build <id>` again; it starts from a fresh worktree. A plan that parked is planned again with `factory plan <id>`.

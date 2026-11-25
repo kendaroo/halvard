@@ -87,6 +87,13 @@ test('a gate that cannot run exits 1 with the reason on stderr and nothing on st
   assert.equal(run.stderr, 'halvard: no project gate configured\n');
 });
 
+test('the factory command points to halvard-forge', (t) => {
+  const run = halvard(repo(t, null), 'factory', 'list');
+  assert.equal(run.status, 1);
+  assert.equal(run.stdout, '');
+  assert.equal(run.stderr, 'halvard: the factory moved to halvard-forge in 0.3.0\n');
+});
+
 test('task-start, gate and task-done chain through their JSON', (t) => {
   const root = repo(t, [process.execPath, '-e', 'process.exit(0)']);
   const start = halvard(root, 'task-start', 'cart', 'Add a cart', '--author', 'codex');

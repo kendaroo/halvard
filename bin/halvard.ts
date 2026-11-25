@@ -29,8 +29,6 @@ const help = `halvard commands (<harness> is claude or codex):
   gate <session-key> [--json]      Run configured checks for this session
   version                          Print the version and the runner contract as JSON
   approve <session-key> <request>  Approve one guarded operation; run it in your own terminal
-  factory <list|plan|approve|build|status> ...
-                                    Plan and build backlog tasks in parallel; see docs/factory.md
   history-plan --harness claude,codex|all  Preview history and save a private plan
   history-digest --harness claude,codex|all  Print compact session digests
   history-clean <plan-file> --confirm DELETE  Delete reviewed entries, skipping changed ones
@@ -58,9 +56,7 @@ try {
   if (!command || command === '--help' || command === 'help') {
     process.stdout.write(help);
   } else if (command === 'factory') {
-    // The factory has its own subcommand grammar.
-    const { factoryCommand } = await import('../src/factory/command.ts');
-    await factoryCommand(process.cwd(), args);
+    throw new Error('the factory moved to halvard-forge in 0.3.0');
   } else {
     const { positional, flags } = parseCommand(command, args);
     switch (command) {
