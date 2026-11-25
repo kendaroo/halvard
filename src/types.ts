@@ -60,25 +60,7 @@ export interface ProjectConfig {
   extensions: string[];
   stack: StackStamp | null;
   team: TeamConfig | null;
-  factory: FactoryConfig | null;
   workflow: FlowConfig;
-}
-
-// Factory mode: a local runner plans and builds backlog tasks in parallel worktrees.
-export interface FactoryConfig {
-  // Markdown specs, one task per file.
-  backlog: string;
-  // The harness that plans and builds; the other one reviews.
-  author: Harness;
-  // Commands run in each fresh worktree, such as installing dependencies.
-  setup: string[][];
-  // Jobs that build at the same time, each in its own worktree.
-  parallel: number;
-  // Wall-clock limits in seconds.
-  timeouts: { plan: number; build: number };
-  // Agent runs after the first build that fix a failed gate or a blocked review.
-  maxFixPasses: number;
-  draft: boolean;
 }
 
 // A Herdr team: one pane per role. Two harnesses fill three roles, so a pane's role comes

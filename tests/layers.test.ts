@@ -46,21 +46,10 @@ const rules: { name: string; from: (file: string) => boolean; to: (target: strin
         !target.startsWith('src/project/') && !['src/types.ts', 'src/plugin.ts'].includes(target),
     },
     {
-      // The hook reads runner calls with the CLI's parser, but never runs setup or the factory.
-      name: 'the hook does not import the factory or setup',
+      // The hook reads runner calls with the CLI's parser, but never runs setup.
+      name: 'the hook does not import setup',
       from: (file) => file.startsWith('src/hook/'),
-      to: (target) => /^src\/(factory|setup)\//.test(target),
-    },
-    {
-      // These two files move to halvard-forge, which sees only the engine's public surface.
-      name: 'the factory runner and job store reach the engine only through src/engine.ts',
-      from: (file) => ['src/factory/run.ts', 'src/factory/store.ts'].includes(file),
-      to: (target) => !target.startsWith('src/factory/') && target !== 'src/engine.ts',
-    },
-    {
-      name: 'only the factory and entry points import src/factory',
-      from: (file) => file.startsWith('src/') && !file.startsWith('src/factory/'),
-      to: (target) => target.startsWith('src/factory/'),
+      to: (target) => target.startsWith('src/setup/'),
     },
   ];
 

@@ -114,7 +114,7 @@ function workspacePath(cwd: string, file: unknown) {
 }
 
 // A path in Halvard's own data outside the workspace: settings, installed copies and
-// factory jobs. Agents read it but never write it.
+// a runner's jobs. Agents read it but never write it.
 function halvardDataPath(cwd: string, file: unknown) {
   if (typeof file !== 'string' || file === '' || file.includes('\0')) return null;
   const physical = physicalPath(resolve(realpathSync(cwd), file));
@@ -264,7 +264,7 @@ export function normalize(project: Project, payload: HookPayload): Action {
               .matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm),
           ].map((match) => match[1])
         : [];
-    // A factory worktree lies under the factory folder; its own files are project files.
+    // A runner's worktree lies under the factory folder; its own files are project files.
     const data = targets.flatMap((target) =>
       outsideProject(root, cwd, target) || projectHoldsData(root)
         ? (halvardDataPath(cwd, target) ?? [])

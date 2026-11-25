@@ -1,6 +1,6 @@
 {
   "name": "halvard",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Personal development assistant with workflow guards for Claude Code and Codex",
   "skills": "./skills/",
   "hooks": "./hooks/codex.json",

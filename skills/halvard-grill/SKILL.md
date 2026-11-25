@@ -3,7 +3,7 @@ name: halvard-grill
 description: Interview the user in rounds until a substantial or unclear task has no silent assumptions, recording each answer in the task, the project glossary or the decision log. Use when halvard-spec offers it and the user agrees, or when the user asks to be grilled.
 ---
 
-Run it on the task branch, after `task-start` and before the plan: `task-start` needs a clean tree, and the guard denies writes on a protected branch. Never run it in a plan, review or factory run, because nobody is there to answer.
+Run it on the task branch, after `task-start` and before the plan: `task-start` needs a clean tree, and the guard denies writes on a protected branch. Never run it in a plan, review or unattended run, because nobody is there to answer.
 
 Read the task, AGENTS.md and the project's glossary and decision log first. Session context names them under `workflow.domainDocs`. Map the open decisions as a tree: each decision branches into the decisions that depend on it.
 

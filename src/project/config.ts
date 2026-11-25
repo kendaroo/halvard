@@ -1,4 +1,4 @@
-import type { FactoryConfig, FlowConfig, Harness, TeamConfig } from '../types.ts';
+import type { FlowConfig, Harness, TeamConfig } from '../types.ts';
 import { HARNESSES, REVIEW_EFFORTS, ROLES } from '../types.ts';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -270,101 +270,6 @@ export function teamConfig(input: unknown): TeamConfig {
     dev: value.dev as Harness,
     reviewer: value.reviewer as Harness,
     monitor: monitor as TeamConfig['monitor'],
-  };
-}
-
-const command = (value: unknown, name: string) => {
-  if (
-    !Array.isArray(value) ||
-    !value.length ||
-    value.some((part) => typeof part !== 'string' || !part || part.includes('\0'))
-  ) {
-    throw new Error(`${name} must be a nonempty array of strings`);
-  }
-  return value as string[];
-};
-
-const seconds = (value: unknown, name: string) => {
-  if (!Number.isInteger(value) || (value as number) < 60 || (value as number) > 14400) {
-    throw new Error(`${name} must be 60 to 14400 seconds`);
-  }
-  return value as number;
-};
-
-// Keys of the earlier factory, accepted and ignored so existing repositories keep loading.
-const OLD_FACTORY_KEYS = [
-  'reviewers',
-  'auth',
-  'harnessArgs',
-  'budgetUsd',
-  'riskPaths',
-  'monthlyUsd',
-  'pollSeconds',
-  'tests',
-  'concurrency',
-  'container',
-  'holdout',
-  'autoMerge',
-  'retro',
-  'retryPolicy',
-];
-
-export function factoryConfig(input: unknown): FactoryConfig {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new Error('factory must be an object');
-  }
-  const keys = ['backlog', 'author', 'setup', 'parallel', 'timeouts', 'maxFixPasses', 'draft'];
-  for (const key of Object.keys(input)) {
-    if (!keys.includes(key) && !OLD_FACTORY_KEYS.includes(key)) {
-      throw new Error(`unknown factory option: ${key}`);
-    }
-  }
-  const {
-    backlog = 'backlog',
-    author = 'claude',
-    setup = [],
-    parallel = 3,
-    timeouts = {},
-    maxFixPasses = 2,
-    draft = true,
-  } = input as Record<string, unknown>;
-  if (
-    typeof backlog !== 'string' ||
-    !backlog ||
-    backlog.startsWith('/') ||
-    backlog.split('/').some((part) => !part || part === '..')
-  ) {
-    throw new Error('factory backlog must be a relative directory');
-  }
-  if (!isHarness(author)) throw new Error(`factory author must be ${HARNESSES.join(' or ')}`);
-  if (!Array.isArray(setup)) throw new Error('factory setup must be a list of commands');
-  if (!Number.isInteger(parallel) || (parallel as number) < 1 || (parallel as number) > 3) {
-    throw new Error('factory parallel must be 1 to 3');
-  }
-  if (!timeouts || typeof timeouts !== 'object' || Array.isArray(timeouts)) {
-    throw new Error('factory timeouts must be an object');
-  }
-  const { plan = 900, build = 2700, ...other } = timeouts as Record<string, unknown>;
-  if (Object.keys(other).length) throw new Error('factory timeouts take plan and build');
-  if (
-    !Number.isInteger(maxFixPasses) ||
-    (maxFixPasses as number) < 0 ||
-    (maxFixPasses as number) > 3
-  ) {
-    throw new Error('factory maxFixPasses must be 0 to 3');
-  }
-  if (typeof draft !== 'boolean') throw new Error('factory draft must be true or false');
-  return {
-    backlog,
-    author,
-    setup: setup.map((step, i) => command(step, `factory setup step ${i + 1}`)),
-    parallel: parallel as number,
-    timeouts: {
-      plan: seconds(plan, 'factory plan timeout'),
-      build: seconds(build, 'factory build timeout'),
-    },
-    maxFixPasses: maxFixPasses as number,
-    draft,
   };
 }
 

@@ -225,7 +225,7 @@ test('a log that cannot be written does not change the decision', async (t) => {
   assert.equal(readFileSync(logRoot(), 'utf8'), 'not a folder');
 });
 
-test('a factory run keeps no run log here', async (t) => {
+test('an unattended run keeps no run log here', async (t) => {
   const root = fixture(t);
   const previous = process.env.HALVARD_UNATTENDED;
   process.env.HALVARD_UNATTENDED = '1';

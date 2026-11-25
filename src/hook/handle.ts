@@ -343,19 +343,6 @@ async function decide(name: string | undefined, raw: unknown): Promise<HookResul
           "Only Codex starts Halvard's approval dialog server. Call the halvard_request_approval tool instead.",
       };
     }
-    if (
-      parseShell(action.command).segments.some((words) => {
-        const w = program(words);
-        return w.some(
-          (word, i) => /(?:^|\/)halvard(?:\.ts)?$/.test(word) && w[i + 1] === 'factory',
-        );
-      })
-    ) {
-      return {
-        decision: 'deny',
-        reason: 'Factory commands run only from your own terminal, never from an agent session.',
-      };
-    }
     // A runner outside Halvard names its own command for the agents it starts, so they
     // cannot approve or build jobs through it.
     const runner = runnerCommand();

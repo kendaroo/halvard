@@ -2,7 +2,7 @@
 
 Branch, build and approval rules are in `AGENTS.md` at the repository root. Read [UPSTREAM.md](UPSTREAM.md) before editing a Halvard skill. [Architecture](docs/architecture.md) shows where things live.
 
-Keep the engine generic: languages, check commands and formatters belong in the consuming repository's configuration. Do not use `any` or compiler suppression comments; take `unknown` at system boundaries and run it through the existing validation. Add a regression test for each behaviour change, including hostile flags and paths. Imports point down the layers that `tests/layers.test.ts` lists. Each harness's hook format, headless review and factory commands, and transcript format live in its driver in `src/harness/`.
+Keep the engine generic: languages, check commands and formatters belong in the consuming repository's configuration. Do not use `any` or compiler suppression comments; take `unknown` at system boundaries and run it through the existing validation. Add a regression test for each behaviour change, including hostile flags and paths. Imports point down the layers that `tests/layers.test.ts` lists. Each harness's hook format, headless review command, and transcript format live in its driver in `src/harness/`.
 
 ## Checks
 
@@ -13,7 +13,7 @@ npm test
 npm run verify-install
 ```
 
-Prettier owns TypeScript formatting; run `npm run format` before committing. `npm test` typechecks and runs `tests/*.test.ts` against real temporary Git repositories. Reviewer and factory tests use stand-in `claude` and `codex` executables, so they check routing and state, not model quality. `verify-install` checks the manifest entry points and documentation links.
+Prettier owns TypeScript formatting; run `npm run format` before committing. `npm test` typechecks and runs `tests/*.test.ts` against real temporary Git repositories. Reviewer tests use stand-in `claude` and `codex` executables, so they check routing and state, not model quality. `verify-install` checks the manifest entry points and documentation links.
 
 ## Before a release
 

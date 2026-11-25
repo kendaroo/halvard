@@ -5,7 +5,7 @@ description: Run the shared application-development flow from requirements and b
 
 Project instructions and user choices override workflow defaults. Keep replies short and code consistent with its surroundings. Technology decisions belong in the project.
 
-Use [halvard-team](../halvard-team/SKILL.md) only when the user explicitly asks to run a three-pane team through Herdr. The factory (`halvard factory`) runs backlog tasks unattended from the user's own terminal; agents never start it.
+Use [halvard-team](../halvard-team/SKILL.md) only when the user explicitly asks to run a three-pane team through Herdr.
 
 ## Start or resume
 

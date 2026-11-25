@@ -6,7 +6,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 //
 //   ~/.halvard/
 //     config/      personal settings; agents never write here
-//     factory/     factory jobs and worktrees; agents never write here
+//     factory/     a runner's jobs and worktrees, such as halvard-forge's; agents never write here
 //     logs/        the run log of solo and team work; agents never write here
 //     workspace/   task folders and retro logs; the one folder harness sandboxes may write
 //

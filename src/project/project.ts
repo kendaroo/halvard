@@ -2,7 +2,7 @@ import type { Project, ProjectConfig } from '../types.ts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
-import { factoryConfig, flowConfig, personalConfig, teamConfig } from './config.ts';
+import { flowConfig, personalConfig, teamConfig } from './config.ts';
 import { inside, physicalPath } from './paths.ts';
 
 export { inside, physicalPath };
@@ -104,20 +104,21 @@ export function loadProject(cwd: string, proposed?: unknown): Project {
     'review',
     'stack',
     'team',
-    'factory',
     'workflow',
   ];
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('workflow configuration must be an object');
   }
-  // Older configurations may hold these; the guard no longer reads them.
+  // Older configurations may hold these; nothing reads them any more. The factory moved
+  // to halvard-forge in 0.3.0.
   const {
     protectedPaths: _paths,
     readCommands: _reads,
     readOnlyTools: _tools,
+    factory: _factory,
     ...input
   } = raw as Partial<ProjectConfig> &
-    Record<'protectedPaths' | 'readCommands' | 'readOnlyTools', unknown>;
+    Record<'protectedPaths' | 'readCommands' | 'readOnlyTools' | 'factory', unknown>;
   for (const key of Object.keys(input)) {
     if (!keys.includes(key)) throw new Error(`unknown workflow option: ${key}`);
   }
@@ -135,11 +136,9 @@ export function loadProject(cwd: string, proposed?: unknown): Project {
     review: null,
     stack: null,
     team: null,
-    factory: null,
     ...input,
   } as ProjectConfig;
   if (config.team !== null) config.team = teamConfig(config.team);
-  if (config.factory !== null) config.factory = factoryConfig(config.factory);
   for (const key of [
     'protectedBranches',
     'taskFiles',
