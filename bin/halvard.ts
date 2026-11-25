@@ -26,7 +26,8 @@ const help = `halvard commands (<harness> is claude or codex):
   review-recover <task-file>       Recover a stopped review without erasing reports
   review-recover <task-file> --stopped-reviewer  Attest a stopped reviewer with missing PID
   review-status <task-file>         Show recorded independent reviews
-  gate <session-key>               Run configured checks for this session
+  gate <session-key> [--json]      Run configured checks for this session
+  version                          Print the version and the runner contract as JSON
   approve <session-key> <request>  Approve one guarded operation; run it in your own terminal
   factory <list|plan|approve|build|status> ...
                                     Plan and build backlog tasks in parallel; see docs/factory.md
@@ -79,8 +80,17 @@ try {
         break;
       }
       case 'gate':
-        await runGate(process.cwd(), positional[0]!);
+        if (flags.json) {
+          const result = await runGate(process.cwd(), positional[0]!, 'json');
+          print(result);
+          if (!result.passed) process.exitCode = 2;
+        } else await runGate(process.cwd(), positional[0]!);
         break;
+      case 'version': {
+        const { CONTRACT, version } = await import('../src/engine.ts');
+        print({ version: version(), contract: CONTRACT });
+        break;
+      }
       case 'approve':
         process.stdout.write(
           (await approveFromTerminal(process.cwd(), positional[0]!, positional[1]!)) + '\n',

@@ -909,7 +909,7 @@ test('the guard runs the journal commands on a protected branch but not in read-
     assert.equal((await call(command)).decision, undefined, command);
     const plan = await call(command, 'plan');
     assert.equal(plan.decision, 'deny', command);
-    assert.match(plan.reason ?? '', /outside plan, review and factory runs/);
+    assert.match(plan.reason ?? '', /outside plan, review and unattended runs/);
   }
   for (const flag of ['HALVARD_REVIEW', 'HALVARD_UNATTENDED']) {
     process.env[flag] = '1';

@@ -52,6 +52,12 @@ const rules: { name: string; from: (file: string) => boolean; to: (target: strin
       to: (target) => /^src\/(factory|setup)\//.test(target),
     },
     {
+      // These two files move to halvard-forge, which sees only the engine's public surface.
+      name: 'the factory runner and job store reach the engine only through src/engine.ts',
+      from: (file) => ['src/factory/run.ts', 'src/factory/store.ts'].includes(file),
+      to: (target) => !target.startsWith('src/factory/') && target !== 'src/engine.ts',
+    },
+    {
       name: 'only the factory and entry points import src/factory',
       from: (file) => file.startsWith('src/') && !file.startsWith('src/factory/'),
       to: (target) => target.startsWith('src/factory/'),

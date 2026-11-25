@@ -41,7 +41,30 @@ function lastLines(file: string, from: number, count: number) {
   }
 }
 
-export async function runGate(cwd: string, key: string) {
+export interface GateStep {
+  label: string;
+  status: 'pass' | 'fail' | 'skip';
+  seconds: number | null;
+  why: string | null;
+}
+
+// What `gate --json` prints. reason is null exactly when passed is true.
+export interface GateResult {
+  passed: boolean;
+  reason: string | null;
+  steps: GateStep[];
+  tail: string | null;
+  log: string;
+}
+
+// Text mode prints for an agent and throws when the gate does not pass; json mode prints
+// nothing and returns the result, so a runner can tell failed checks from a gate that
+// could not run (which still throws).
+export async function runGate(
+  cwd: string,
+  key: string,
+  output: 'text' | 'json' = 'text',
+): Promise<GateResult> {
   const project = loadProject(cwd);
   const { root, config } = project;
   if (!config.gate) throw new Error('no project gate configured');
@@ -60,12 +83,14 @@ export async function runGate(cwd: string, key: string) {
   const fd = openSync(log, 'wx', 0o600);
   const deadline = Date.now() + GATE_TIMEOUT;
   const lines: string[] = [];
+  const steps: GateStep[] = [];
   let failed: { label: string; offset: number } | null = null;
   try {
     for (const step of gateSteps(config.gate)) {
       const label = step.join(' ');
       if (failed) {
         lines.push(`  skip  ${label}`);
+        steps.push({ label, status: 'skip', seconds: null, why: null });
         continue;
       }
       const offset = fstatSync(fd).size;
@@ -80,6 +105,7 @@ export async function runGate(cwd: string, key: string) {
       const seconds = ((Date.now() - started) / 1000).toFixed(1);
       if (result.status === 0 && !result.error) {
         lines.push(`  pass  ${label} (${seconds}s)`);
+        steps.push({ label, status: 'pass', seconds: Number(seconds), why: null });
         continue;
       }
       const why = result.error
@@ -88,20 +114,19 @@ export async function runGate(cwd: string, key: string) {
           ? `signal ${result.signal}`
           : `exit ${result.status}`;
       lines.push(`  FAIL  ${label} (${why}, ${seconds}s)`);
+      steps.push({ label, status: 'fail', seconds: Number(seconds), why });
       failed = { label, offset };
     }
   } finally {
     closeSync(fd);
   }
-  const summary = [`workflow: gate steps`, ...lines];
-  if (failed) {
-    summary.push(
-      `workflow: last ${GATE_TAIL} lines of ${failed.label}`,
-      lastLines(log, failed.offset, GATE_TAIL),
-    );
+  const tail = failed ? lastLines(log, failed.offset, GATE_TAIL) : null;
+  if (output === 'text') {
+    const summary = [`workflow: gate steps`, ...lines];
+    if (failed) summary.push(`workflow: last ${GATE_TAIL} lines of ${failed.label}`, tail!);
+    summary.push(`workflow: full gate log ${log}`);
+    process.stdout.write(summary.join('\n') + '\n');
   }
-  summary.push(`workflow: full gate log ${log}`);
-  process.stdout.write(summary.join('\n') + '\n');
   const after = fingerprint(root);
   const passed = await withState(root, key, (state) => {
     if (failed) return 'checks failed or timed out';
@@ -120,6 +145,15 @@ export async function runGate(cwd: string, key: string) {
     step: failed?.label ?? null,
     seconds: Math.round((Date.now() - deadline + GATE_TIMEOUT) / 1000),
   });
+  const result: GateResult = {
+    passed: passed === true,
+    reason: passed === true ? null : passed,
+    steps,
+    tail,
+    log,
+  };
+  if (output === 'json') return result;
   if (passed !== true) throw new Error(`gate failed: ${passed}; fix the cause and rerun`);
   process.stdout.write('workflow: gate passed on the current tree\n');
+  return result;
 }

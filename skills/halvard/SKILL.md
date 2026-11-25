@@ -15,7 +15,7 @@ Substantial tasks use [halvard-spec](../halvard-spec/SKILL.md) for observable ac
 
 For existing work, use `task-resume <task-file>` and [halvard-handoff](../halvard-handoff/SKILL.md). Recorded progress is context to verify, not proof.
 
-A task with an Approved plan section was approved before this session: implement that plan without stopping for another approval, and never edit the section, because a changed section voids the approval and blocks completion. When the prompt says this is an unattended factory run, nobody can answer: do not ask questions or request approvals, record decisions in the task, stop after the gate passes, and leave review, completion and commits to the factory runner. End the final message with `STATUS: READY`, or `STATUS: BLOCKED: <reason>` when a requirement contradicts itself, needs a product decision or the environment fails.
+A task with an Approved plan section was approved before this session: implement that plan without stopping for another approval, and never edit the section, because a changed section voids the approval and blocks completion. When the prompt says this is an unattended run, nobody can answer: do not ask questions or request approvals, record decisions in the task, stop after the gate passes, and leave review, completion and commits to the runner. End the final message with `STATUS: READY`, or `STATUS: BLOCKED: <reason>` when a requirement contradicts itself, needs a product decision or the environment fails.
 
 ## Implement
 

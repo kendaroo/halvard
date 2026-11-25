@@ -1,17 +1,21 @@
-import type { ReviewRecord } from '../types.ts';
-import type { Stage } from '../harness/types.ts';
+import type { ReviewRecord, Stage } from '../engine.ts';
 import type { Job } from './store.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { driver } from '../harness/index.ts';
-import { otherHarness } from '../project/config.ts';
-import { loadProject } from '../project/project.ts';
-import { pluginRoot } from '../plugin.ts';
-import { sessionKey } from '../state.ts';
-import { nested, planDigest, startTask } from '../workflow/tasks.ts';
+// The runner uses only the engine's public surface, the same one halvard-forge imports.
+import {
+  driver,
+  loadProject,
+  nested,
+  otherHarness,
+  planDigest,
+  pluginRoot,
+  sessionKey,
+  startTask,
+} from '../engine.ts';
 import { agentStatus, buildPrompt, planPrompt } from './prompts.ts';
 import { jobFile, recordEvent, saveJob, worktreePath } from './store.ts';
 

@@ -24,7 +24,7 @@ ${brief}`;
 export const buildPrompt = (
   task: string,
   note: string,
-) => `You are the implementing agent of an unattended Halvard factory run. Nobody can answer questions or approve anything, and the guard denies commit, push and every approval request.
+) => `You are the implementing agent of a Halvard factory job. This is an unattended run. Nobody can answer questions or approve anything, and the guard denies commit, push and every approval request.
 
 Task file: ${task}. Read it, AGENTS.md, CLAUDE.md if present and the halvard skill, then implement the task on the current branch. The task file holds the brief and the approved plan: follow the approved plan without stopping for another approval, and do not edit its section.
 
