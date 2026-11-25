@@ -1,4 +1,4 @@
-import type { Harness } from '../types.ts';
+import type { Harness } from '../engine.ts';
 import {
   existsSync,
   mkdirSync,
@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { factoryHome, makeDataDir } from '../project/paths.ts';
+import { makeDataDir, runnerHome } from '../engine.ts';
 
 // One backlog task's way through the factory:
 //   new -> planning -> awaiting-approval -> approved -> building -> shipped
@@ -34,7 +34,7 @@ export interface Job {
 export const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 // Jobs live outside the repository, where agents never write: ~/.halvard/factory/<repo>/.
-export const repoHome = (root: string) => resolve(factoryHome(), basename(root));
+export const repoHome = (root: string) => resolve(runnerHome(), basename(root));
 export const jobDir = (root: string, id: string) => join(repoHome(root), 'jobs', id);
 export const jobFile = (root: string, id: string, name: string) => join(jobDir(root, id), name);
 // The worktree's folder name keys its task workspace, so it names the repository too: two

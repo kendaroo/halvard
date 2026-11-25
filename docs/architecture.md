@@ -38,6 +38,7 @@ Node runs the TypeScript directly; there is no build step.
 | `bin/halvard.ts` | The CLI: task-start, gate, review, task-done, team, factory, journal and the other commands. |
 | `bin/approval-mcp.ts` | The stdio MCP server that shows Codex's approval form. |
 | `src/types.ts` | Shared contracts. |
+| `src/engine.ts` | The library surface a runner outside this repository imports; see [Runner contract](contract.md). |
 | `src/cli.ts`, `src/plugin.ts` | The CLI grammar the runner and the hook share, and the plugin root. |
 | `src/harness/` | One driver per harness: hook input and output, the headless command for a review or factory run, and transcript reading. `index.ts` lists the two. |
 | `src/hook/` | `handle.ts` gathers facts and owns state; `guard.ts` turns facts into allow, ask or deny; `shell.ts` reads shell commands; `tools.ts` maps each tool call to an action; `approval.ts` holds approval requests and `approval-mcp.ts` Codex's approval form; `context.ts` writes the session-start context. |

@@ -17,9 +17,9 @@ import { parseShell, shipping, writes } from './shell.ts';
 export interface Facts {
   action: Action;
   branch: string | null;
-  // Plan mode, a headless review or a factory plan run: nothing may change.
+  // Plan mode, a headless review or an unattended plan run: nothing may change.
   readonly: boolean;
-  // A factory run has nobody to answer an ask.
+  // An unattended run has nobody to answer an ask.
   unattended: boolean;
   // The call is Halvard's own gate or review command for this session.
   runner: 'gate' | 'review' | 'read' | 'write' | 'branch' | 'outside' | null;

@@ -101,6 +101,7 @@ function wrapperCall(
 }
 
 const READ_VERBS = [
+  'version',
   'task-resume',
   'review-status',
   'doctor',
@@ -129,17 +130,17 @@ function runnerKind(call: ParsedCommand | null, key: string, harness: string) {
   return 'write';
 }
 
-// Plan mode, a headless review, or a factory plan run.
+// Plan mode, a headless review, or an unattended plan run.
 const readonlyMode = (payload: HookPayload) =>
   payload.permission_mode === 'plan' ||
   process.env.HALVARD_REVIEW === '1' ||
   process.env.HALVARD_READONLY === '1';
 
-// A factory run has nobody to answer an approval, so every ask becomes a denial.
+// An unattended run has nobody to answer an approval, so every ask becomes a denial.
 export const unattended = () => process.env.HALVARD_UNATTENDED === '1';
-const factoryRun = () => unattended() || process.env.HALVARD_READONLY === '1';
+const unattendedRun = () => unattended() || process.env.HALVARD_READONLY === '1';
 const UNATTENDED =
-  'This is an unattended factory run: nobody can approve it, and the factory runner commits, pushes and opens the pull request itself. Do not retry; finish the task and report.';
+  'This is an unattended run: nobody can approve it, and the runner commits, pushes and opens the pull request itself. Do not retry; finish the task and report.';
 
 async function extensions(project: Project) {
   const loaded = [];
@@ -270,10 +271,10 @@ async function decide(name: string | undefined, raw: unknown): Promise<HookResul
   const action = normalize(project, payload);
   const pre = event === 'PreToolUse';
   if (action.kind === 'outside') {
-    return factoryRun() && pre
+    return unattendedRun() && pre
       ? {
           decision: 'deny',
-          reason: 'A factory run writes only inside its worktree and task workspace.',
+          reason: 'An unattended run writes only inside its worktree and task workspace.',
         }
       : {};
   }
@@ -281,7 +282,7 @@ async function decide(name: string | undefined, raw: unknown): Promise<HookResul
     return pre
       ? {
           decision: 'deny',
-          reason: `${action.paths[0]} is Halvard's own data: personal settings or factory jobs. Agents may read it but never write it; ask the user. Agents write only in the task workspace, ${workspaceRoot()}.`,
+          reason: `${action.paths[0]} is Halvard's own data: personal settings or runner jobs. Agents may read it but never write it; ask the user. Agents write only in the task workspace, ${workspaceRoot()}.`,
         }
       : {};
   }
@@ -364,11 +365,11 @@ async function decide(name: string | undefined, raw: unknown): Promise<HookResul
           'Run the gate as a plain command on its own; a pipe, chain or redirect loses its receipt.',
       };
     }
-    if (JOURNAL_VERBS.includes(call?.verb ?? '') && (readonlyMode(payload) || factoryRun())) {
+    if (JOURNAL_VERBS.includes(call?.verb ?? '') && (readonlyMode(payload) || unattendedRun())) {
       return {
         decision: 'deny',
         reason:
-          'The journal writes, commits and pushes your vault. Run it outside plan, review and factory runs.',
+          'The journal writes, commits and pushes your vault. Run it outside plan, review and unattended runs.',
       };
     }
     // Any segment that runs team summon counts, so a chain cannot carry it past the refusal.
@@ -379,10 +380,11 @@ async function decide(name: string | undefined, raw: unknown): Promise<HookResul
           /(?:^|\/)halvard(?:\.ts)?$/.test(word) && w[i + 1] === 'team' && w[i + 2] === 'summon',
       );
     });
-    if (summons && (readonlyMode(payload) || factoryRun())) {
+    if (summons && (readonlyMode(payload) || unattendedRun())) {
       return {
         decision: 'deny',
-        reason: 'team summon starts new agent panes. Run it outside plan, review and factory runs.',
+        reason:
+          'team summon starts new agent panes. Run it outside plan, review and unattended runs.',
       };
     }
   }
@@ -551,11 +553,11 @@ async function postToolUse(
     if (context) notes.push(context);
   }
   // A gate, review or task-done run, or an edit of one task file, can reach a journal
-  // milestone. Read-only and factory runs cannot journal.
+  // milestone. Read-only and unattended runs cannot journal.
   const verb = call?.verb;
   if (
     !readonlyMode(payload) &&
-    !factoryRun() &&
+    !unattendedRun() &&
     (['gate', 'review', 'task-done'].includes(verb ?? '') || wrapped || action.kind === 'files')
   ) {
     const named =

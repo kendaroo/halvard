@@ -24,7 +24,8 @@ const commandSpecs: Record<string, { count: number; options?: string[]; required
   'review-recover': { count: 1, options: ['stopped-reviewer'] },
   doctor: { count: 0, options: ['author'] },
   metrics: { count: 0, options: ['mode', 'since', 'snapshot'] },
-  gate: { count: 1 },
+  gate: { count: 1, options: ['json'] },
+  version: { count: 0 },
   approve: { count: 2 },
   team: { count: 1, options: ['lead', 'dev', 'reviewer', 'approve', 'watch', 'nudge', 'task'] },
   'history-plan': { count: 0, options: ['harness'], required: ['harness'] },
@@ -47,6 +48,7 @@ const booleans = new Set([
   'adopt',
   'adopt-retros',
   'allow-secrets',
+  'json',
 ]);
 
 export function options(args: string[], allowed: string[] = []) {

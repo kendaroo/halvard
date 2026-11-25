@@ -388,11 +388,15 @@ test('the repository stack records are valid and stay out of the package', () =>
     return;
   }
   const names = readdirSync(directory).sort();
-  assert.deepEqual(names, ['dotnet', 'go', 'python', 'vue']);
+  assert.deepEqual(names, ['dotnet', 'go', 'python', 'react-router', 'vue']);
   for (const name of names) {
     const parsed = parseRecord(name, readFileSync(new URL(`${name}/stack.md`, directory), 'utf8'));
     assert.deepEqual(parsed.problems, [], name);
-    assert.equal(parsed.kind, name === 'vue' ? 'frontend' : 'backend', name);
+    assert.equal(
+      parsed.kind,
+      ['react-router', 'vue'].includes(name) ? 'frontend' : 'backend',
+      name,
+    );
     assert.ok(
       parsed.concerns.some((concern) => concern.required),
       name,
