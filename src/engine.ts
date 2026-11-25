@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pluginRoot } from './plugin.ts';
 
-export const CONTRACT = 1;
+export const CONTRACT = 2;
 
 export const version = (): string =>
   (JSON.parse(readFileSync(resolve(pluginRoot, 'package.json'), 'utf8')) as { version: string })

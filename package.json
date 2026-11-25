@@ -1,6 +1,6 @@
 {
   "name": "halvard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Personal development assistant with workflow guards for Claude Code and Codex",
   "type": "module",

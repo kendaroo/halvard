@@ -14,7 +14,7 @@ Run every command as `node <halvard>/bin/halvard.ts <command>` from the task's w
 
 ## Commands
 
-**`version`** prints `{ "version": "0.1.0", "contract": 1 }`. Check `contract` before anything else and refuse to run on a number you were not written for.
+**`version`** prints `{ "version": "0.2.0", "contract": 2 }`. Check `contract` before anything else and refuse to run on a number you were not written for.
 
 **`task-start <id> <title> --author <harness> [--brief <file>] [--plan <file> --approved-by <name>] [--base <ref>]`** creates the task branch and task file and prints `{ branch, task, base, workspace }`: the branch name, the task file relative to the repository, the base commit and the task's workspace folder. The tree must be clean.
 
@@ -43,4 +43,4 @@ Types: `Harness`, `Project`, `ReviewRecord`, `Stage`, `GateResult` and `GateStep
 
 ## Unattended runs
 
-Set `HALVARD_UNATTENDED=1` in an agent's environment when nobody is watching: every ask becomes a denial and writes outside the worktree and task workspace are refused. Add `HALVARD_READONLY=1` for a planning run that must not write. The halvard plugin must be installed for the harness, because its hook enforces both.
+Set `HALVARD_UNATTENDED=1` in an agent's environment when nobody is watching: every ask becomes a denial and writes outside the worktree and task workspace are refused. Add `HALVARD_READONLY=1` for a planning run that must not write. Set `HALVARD_RUNNER` to the runner's own command name, such as `forge` (lowercase letters, digits and hyphens), and the guard denies the agent any shell command that runs it, so an agent cannot approve or build jobs itself. A name of another shape is ignored. Added in contract 2. The halvard plugin must be installed for the harness, because its hook enforces both.
