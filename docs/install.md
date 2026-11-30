@@ -16,7 +16,7 @@ Install Halvard in both harnesses if you have both: the harness you open writes 
 ### Claude Code
 
 ```sh
-claude plugin marketplace add ghulando/halvard
+claude plugin marketplace add kendaroo/halvard
 claude plugin install halvard@ghulando
 ```
 
@@ -25,7 +25,7 @@ The first command registers this repository as a plugin marketplace named `ghula
 ### Codex
 
 ```sh
-codex plugin marketplace add ghulando/halvard
+codex plugin marketplace add kendaroo/halvard
 codex plugin add halvard@ghulando
 ```
 

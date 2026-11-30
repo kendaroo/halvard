@@ -17,10 +17,10 @@ The harness you open writes; the other one reviews. When the other one is not in
 You need Node 22.18 or newer and Git. Install the plugin from the marketplace in each harness you use:
 
 ```sh
-claude plugin marketplace add ghulando/halvard
+claude plugin marketplace add kendaroo/halvard
 claude plugin install halvard@ghulando
 
-codex plugin marketplace add ghulando/halvard
+codex plugin marketplace add kendaroo/halvard
 codex plugin add halvard@ghulando
 ```
 
@@ -36,7 +36,7 @@ For multi-file changes, ask any pane in Herdr for `halvard-team` with your task,
 
 ## Unattended runs
 
-Halvard no longer runs a backlog itself. A runner outside this repository, such as halvard-forge, drives the same task, gate and review flow headless through the [runner contract](docs/contract.md), and Halvard's guard keeps its agents in their worktrees.
+Halvard no longer runs a backlog itself. A runner outside this repository, such as forge, drives the same task, gate and review flow headless through the [runner contract](docs/contract.md), and Halvard's guard keeps its agents in their worktrees.
 
 Halvard keeps what it writes for you in one hidden folder, `~/.halvard`: settings, task workspaces, retro logs and a runner's jobs. See [where Halvard keeps its data](docs/configuration.md#where-halvard-keeps-its-data).
 

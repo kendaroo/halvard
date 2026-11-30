@@ -1,4 +1,4 @@
-// The library surface a runner outside this repository imports, such as halvard-forge.
+// The library surface a runner outside this repository imports, such as forge.
 // Everything else in src/ may change without notice; a change here, or to the CLI output
 // in docs/contract.md, bumps CONTRACT.
 import { readFileSync } from 'node:fs';
