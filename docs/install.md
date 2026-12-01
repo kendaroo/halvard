@@ -17,16 +17,16 @@ Install Halvard in both harnesses if you have both: the harness you open writes 
 
 ```sh
 claude plugin marketplace add kendaroo/halvard
-claude plugin install halvard@ghulando
+claude plugin install halvard@kendaro
 ```
 
-The first command registers this repository as a plugin marketplace named `ghulando`. The second installs the plugin from it.
+The first command registers this repository as a plugin marketplace named `kendaro`. The second installs the plugin from it.
 
 ### Codex
 
 ```sh
 codex plugin marketplace add kendaroo/halvard
-codex plugin add halvard@ghulando
+codex plugin add halvard@kendaro
 ```
 
 Codex reads the same marketplace file as Claude Code, so the marketplace has the same name.
@@ -69,27 +69,29 @@ The script copies the layout, the theme and the `halvard-watch` and `halvard-ses
 ## Update
 
 ```sh
-claude plugin marketplace update ghulando
-claude plugin uninstall halvard@ghulando
-claude plugin install halvard@ghulando
+claude plugin marketplace update kendaro
+claude plugin uninstall halvard@kendaro
+claude plugin install halvard@kendaro
 
-codex plugin marketplace upgrade ghulando
-codex plugin remove halvard@ghulando
-codex plugin add halvard@ghulando
+codex plugin marketplace upgrade kendaro
+codex plugin remove halvard@kendaro
+codex plugin add halvard@kendaro
 ```
+
+Before 0.3.1 the marketplace was named `ghulando`. If you installed it under that name, run the uninstall steps below with `ghulando` in place of `kendaro`, then install again.
 
 The first command for each harness fetches the latest `main`. Both harnesses cache plugins by version, so the uninstall and reinstall pick up new code even when the version number has not changed. Restart each harness afterwards, and approve hook trust again if it asks.
 
-To run your own changes, add the marketplace from your clone instead of GitHub (`claude plugin marketplace add /path/to/halvard`, and the same for Codex). Remove the GitHub marketplace first, because both use the name `ghulando`.
+To run your own changes, add the marketplace from your clone instead of GitHub (`claude plugin marketplace add /path/to/halvard`, and the same for Codex). Remove the GitHub marketplace first, because both use the name `kendaro`.
 
 ## Uninstall
 
 ```sh
-claude plugin uninstall halvard@ghulando
-claude plugin marketplace remove ghulando
+claude plugin uninstall halvard@kendaro
+claude plugin marketplace remove kendaro
 
-codex plugin remove halvard@ghulando
-codex plugin marketplace remove ghulando
+codex plugin remove halvard@kendaro
+codex plugin marketplace remove kendaro
 ```
 
 Restart every session afterwards. Your settings, task workspaces and runner jobs stay in `~/.halvard`; delete that folder to remove them, and remove its workspace entry from `additionalDirectories` and `writable_roots`.

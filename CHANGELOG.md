@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+Runner contract 2, unchanged.
+
+- The plugin marketplace is now named `kendaro`: install with `halvard@kendaro`. Remove the old `ghulando` marketplace first ([Install](docs/install.md#update)).
+
 ## 0.3.0
 
 Runner contract 2, unchanged.
