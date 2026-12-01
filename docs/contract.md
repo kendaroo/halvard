@@ -14,7 +14,7 @@ Run every command as `node <halvard>/bin/halvard.ts <command>` from the task's w
 
 ## Commands
 
-**`version`** prints `{ "version": "0.3.0", "contract": 2 }`. Check `contract` before anything else and refuse to run on a number you were not written for.
+**`version`** prints `{ "version": "0.3.1", "contract": 2 }`. Check `contract` before anything else and refuse to run on a number you were not written for.
 
 **`task-start <id> <title> --author <harness> [--brief <file>] [--plan <file> --approved-by <name>] [--base <ref>]`** creates the task branch and task file and prints `{ branch, task, base, workspace }`: the branch name, the task file relative to the repository, the base commit and the task's workspace folder. The tree must be clean.
 

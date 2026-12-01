@@ -1,7 +1,7 @@
 {
-  "name": "ghulando",
+  "name": "kendaro",
   "metadata": {
-    "description": "Halvard, a personal development assistant for coding harnesses"
+    "description": "Halvard, a development assistant for coding harnesses"
   },
   "owner": {
     "name": "Halvard contributors"
@@ -10,7 +10,7 @@
     {
       "name": "halvard",
       "source": "./",
-      "description": "Personal development assistant with repository workflow guards"
+      "description": "Development assistant with repository workflow guards"
     }
   ]
 }

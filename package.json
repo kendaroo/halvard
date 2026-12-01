@@ -1,8 +1,8 @@
 {
   "name": "halvard",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
-  "description": "Personal development assistant with workflow guards for Claude Code and Codex",
+  "description": "Development assistant with workflow guards for Claude Code and Codex",
   "type": "module",
   "license": "MIT",
   "engines": {

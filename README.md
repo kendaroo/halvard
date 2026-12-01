@@ -4,7 +4,7 @@
   <img src="assets/halvard-hero.svg" alt="Halvard mark: a gold hexagon holding the Algiz rune" width="240">
 </p>
 
-Halvard is a personal development assistant for Claude Code and Codex. The name is Old Norse for "rock guardian": it guards your repositories and runs the work with you. The agent works on a feature or fix branch and keeps notes in a task file. A task counts as done only after it passes your project's checks and a review by the other harness.
+Halvard is a development assistant for Claude Code and Codex. The name is Old Norse for "rock guardian": it guards your repositories and runs the work with you. The agent works on a feature or fix branch and keeps notes in a task file. A task counts as done only after it passes your project's checks and a review by the other harness.
 
 ## How it works
 
@@ -18,10 +18,10 @@ You need Node 22.18 or newer and Git. Install the plugin from the marketplace in
 
 ```sh
 claude plugin marketplace add kendaroo/halvard
-claude plugin install halvard@ghulando
+claude plugin install halvard@kendaro
 
 codex plugin marketplace add kendaroo/halvard
-codex plugin add halvard@ghulando
+codex plugin add halvard@kendaro
 ```
 
 Restart open sessions and approve hook trust. [Install](docs/install.md) covers updates and uninstalling. In a new repository, run `halvard-bootstrap` and then `halvard-setup`.
@@ -41,3 +41,7 @@ Halvard no longer runs a backlog itself. A runner outside this repository, such 
 Halvard keeps what it writes for you in one hidden folder, `~/.halvard`: settings, task workspaces, retro logs and a runner's jobs. See [where Halvard keeps its data](docs/configuration.md#where-halvard-keeps-its-data).
 
 See [usage](docs/usage.md), the [flow diagram](docs/flow.md), [configuration](docs/configuration.md) and the [architecture](docs/architecture.md).
+
+## Bugs
+
+Report bugs and questions in [GitHub issues](https://github.com/kendaroo/halvard/issues).
