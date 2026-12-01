@@ -229,7 +229,7 @@ Everything Halvard writes for you lives in one hidden folder. Session state, the
 | `~/.halvard/config/`                  | `personal.json`                                                           | read only                                       |
 | `~/.halvard/workspace/<repo>/<task>/` | Briefs, reports, review reports and gate logs of one task                 | write their own `<role>-` or `<harness>-` files |
 | `~/.halvard/workspace/retro-logs/`    | `<harness>-retro-log.md`, shared by every repository                      | write their own log                             |
-| `~/.halvard/factory/`                 | A runner's jobs and worktrees, such as halvard-forge's                    | read only                                       |
+| `~/.halvard/factory/`                 | A runner's jobs and worktrees, such as forge's                    | read only                                       |
 | `~/.halvard/logs/<repo>/`             | The run log of solo and team work, kept for good; see [run log](#run-log) | read only                                       |
 | `~/.halvard/metrics/`                 | Snapshots that `metrics --snapshot` saves; see [metrics](#metrics)        | read only                                       |
 

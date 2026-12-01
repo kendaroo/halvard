@@ -56,7 +56,7 @@ try {
   if (!command || command === '--help' || command === 'help') {
     process.stdout.write(help);
   } else if (command === 'factory') {
-    throw new Error('the factory moved to halvard-forge in 0.3.0');
+    throw new Error('the factory moved to forge in 0.3.0');
   } else {
     const { positional, flags } = parseCommand(command, args);
     switch (command) {

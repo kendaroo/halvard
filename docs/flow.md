@@ -68,4 +68,4 @@ The empty first commit matters: in a repository without commits, `setup` propose
 
 ## Unattended runs
 
-A runner outside this repository, such as halvard-forge, runs the same flow for each brief in a backlog without you at the keyboard, through the [runner contract](contract.md). You stay at two points: approving plans and merging.
+A runner outside this repository, such as forge, runs the same flow for each brief in a backlog without you at the keyboard, through the [runner contract](contract.md). You stay at two points: approving plans and merging.

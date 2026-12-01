@@ -1,6 +1,6 @@
 # Runner contract
 
-A runner outside this repository, such as halvard-forge, drives Halvard through the CLI below and imports a few functions from `src/engine.ts`. This page is that contract. Everything else in `src/` may change in any release. A change to anything on this page bumps the contract number that `version` prints, and the changelog says what changed.
+A runner outside this repository, such as forge, drives Halvard through the CLI below and imports a few functions from `src/engine.ts`. This page is that contract. Everything else in `src/` may change in any release. A change to anything on this page bumps the contract number that `version` prints, and the changelog says what changed.
 
 Run every command as `node <halvard>/bin/halvard.ts <command>` from the task's worktree. Node does not strip types under `node_modules`, so a runner keeps its Halvard checkout somewhere else, such as a Git submodule pinned to a release tag.
 

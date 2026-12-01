@@ -110,7 +110,7 @@ export function loadProject(cwd: string, proposed?: unknown): Project {
     throw new Error('workflow configuration must be an object');
   }
   // Older configurations may hold these; nothing reads them any more. The factory moved
-  // to halvard-forge in 0.3.0.
+  // to forge in 0.3.0.
   const {
     protectedPaths: _paths,
     readCommands: _reads,

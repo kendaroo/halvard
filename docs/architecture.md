@@ -1,6 +1,6 @@
 # Architecture
 
-Halvard has no server. It runs inside Claude Code and Codex as their hooks and skills, and as the `halvard` command that you, an agent or a runner such as halvard-forge calls in a terminal. [Flow](flow.md) shows how to use it; this page shows what runs where.
+Halvard has no server. It runs inside Claude Code and Codex as their hooks and skills, and as the `halvard` command that you, an agent or a runner such as forge calls in a terminal. [Flow](flow.md) shows how to use it; this page shows what runs where.
 
 ## Context
 

@@ -87,11 +87,11 @@ test('a gate that cannot run exits 1 with the reason on stderr and nothing on st
   assert.equal(run.stderr, 'halvard: no project gate configured\n');
 });
 
-test('the factory command points to halvard-forge', (t) => {
+test('the factory command points to forge', (t) => {
   const run = halvard(repo(t, null), 'factory', 'list');
   assert.equal(run.status, 1);
   assert.equal(run.stdout, '');
-  assert.equal(run.stderr, 'halvard: the factory moved to halvard-forge in 0.3.0\n');
+  assert.equal(run.stderr, 'halvard: the factory moved to forge in 0.3.0\n');
 });
 
 test('task-start, gate and task-done chain through their JSON', (t) => {
@@ -157,7 +157,7 @@ test('an agent cannot run the runner that started it', async (t) => {
   const commands = [
     'forge approve hello --by me',
     'env -u HALVARD_UNATTENDED forge build',
-    'node /opt/halvard-forge/bin/forge.ts approve hello',
+    'node /opt/forge/bin/forge.ts approve hello',
     'cd /repo && npx forge plan',
   ];
   for (const command of commands) assert.equal((await bash(command)).decision, undefined, command);
