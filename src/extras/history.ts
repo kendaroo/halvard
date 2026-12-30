@@ -105,15 +105,15 @@ const codexTargets = [
 ];
 // The running Codex daemon writes these, so they wait until it stops.
 const codexRuntime = [
-  ...['logs_2', 'thread_history_1', 'state_5', 'goals_1', 'queue_1'].flatMap((db) => [
-    `${db}.sqlite`,
-    `${db}.sqlite-wal`,
-    `${db}.sqlite-shm`,
-  ]),
+  ...['logs_2', 'thread_history_1', 'state_5', 'goals_1', 'queue_1', 'turn_metadata_1'].flatMap(
+    (db) => [`${db}.sqlite`, `${db}.sqlite-wal`, `${db}.sqlite-shm`],
+  ),
   'cache',
   '.tmp',
   'tmp',
   'models_cache.json',
+  'log',
+  'attachments',
 ];
 // Harnesses and older Halvard installs leave these copies beside the live files.
 const configBackup =
