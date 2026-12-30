@@ -370,12 +370,14 @@ test('every allowlisted category is removed and unrelated payloads survive', (t)
       'cache',
       '.tmp',
       'tmp',
+      'log',
+      'attachments',
     ].map((dir) => `.codex/${dir}/old/data`),
     '.codex/history.jsonl',
     '.codex/session_index.jsonl',
     '.codex/models_cache.json',
-    ...['logs_2', 'thread_history_1', 'state_5', 'goals_1', 'queue_1'].flatMap((db) =>
-      ['', '-wal', '-shm'].map((suffix) => `.codex/${db}.sqlite${suffix}`),
+    ...['logs_2', 'thread_history_1', 'state_5', 'goals_1', 'queue_1', 'turn_metadata_1'].flatMap(
+      (db) => ['', '-wal', '-shm'].map((suffix) => `.codex/${db}.sqlite${suffix}`),
     ),
     '.halvard/repo/task/.repo',
     '.halvard/repo/skills/codex-report.md',
@@ -691,7 +693,15 @@ test('Codex runtime state started mid-apply is skipped and removal errors are re
 
 test('running Codex defers its caches and names the processes to stop', (t) => {
   const { home, put } = fixture(t);
-  for (const path of ['cache/data', '.tmp/plugins.sha', 'tmp/arg0/x', 'models_cache.json']) {
+  for (const path of [
+    'turn_metadata_1.sqlite',
+    'cache/data',
+    '.tmp/plugins.sha',
+    'tmp/arg0/x',
+    'models_cache.json',
+    'log/tui/x.log',
+    'attachments/x/approved-plan.md',
+  ]) {
     put(`.codex/${path}`);
   }
   const plan = planClean({
@@ -703,7 +713,15 @@ test('running Codex defers its caches and names the processes to stop', (t) => {
   });
   assert.deepEqual(
     plan.deferred.map((entry) => entry.path),
-    ['cache', '.tmp', 'tmp', 'models_cache.json'].map((part) => join(home, '.codex', part)),
+    [
+      'turn_metadata_1.sqlite',
+      'cache',
+      '.tmp',
+      'tmp',
+      'models_cache.json',
+      'log',
+      'attachments',
+    ].map((part) => join(home, '.codex', part)),
   );
   for (const entry of plan.deferred) assert.match(entry.reason, /PIDs 47305, 57462/);
   assert.equal(plan.entries.length, 0);
