@@ -18,7 +18,7 @@ Q2. ...
 
 Wait for the answers, then recompute the open decisions and ask the next round.
 
-Facts are yours to find; decisions are the user's. Look up anything the code, docs or history can answer, yourself or with a subagent where the harness allows, and ask only what remains. When the user states how something works, check the code and name any contradiction. When a term is vague or conflicts with the glossary, say so and propose one canonical term. Probe the boundaries with concrete scenarios, edge cases first. Prefer an answer that refuses an unusual case to one that handles it: every handled case is more code to review.
+Facts are yours to find; decisions are the user's. Look up anything the code, docs or history can answer, yourself or with a subagent where the harness allows, and ask only what remains. When the user states how something works, check the code and name any contradiction. When a term is vague or conflicts with the glossary, say so and propose one canonical term. When a generic noun such as status, type or event could mean two things in the project, qualify it with the concept that owns it: "Order status", not "Status". Probe the boundaries with concrete scenarios, edge cases first. Prefer an answer that refuses an unusual case to one that handles it: every handled case is more code to review.
 
 Write each answer down as soon as it is settled, not at the end:
 
@@ -28,6 +28,6 @@ Write each answer down as soon as it is settled, not at the end:
 
 The formats and where new files go are in [references/domain-docs.md](references/domain-docs.md).
 
-Stop when no open decision remains. List what was settled and where each answer went, and ask the user to confirm that you share one understanding. Then continue with [halvard-spec](../halvard-spec/SKILL.md). The interview authorizes no code, commit or push.
+Stop when no open decision remains and every fact the decisions rest on has been looked up. List what was settled and where each answer went, and ask the user to confirm that you share one understanding. Then continue with [halvard-spec](../halvard-spec/SKILL.md). The interview authorizes no code, commit or push.
 
 Adapted from Matt Pocock grilling and domain-modeling, combined as grill-with-docs; see ../../UPSTREAM.md.
