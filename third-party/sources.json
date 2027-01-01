@@ -2,7 +2,7 @@
   {
     "name": "pstack",
     "repository": "https://github.com/cursor/plugins",
-    "commit": "d42aff08aa58965d2735c4ead61a9af82b89d0d0",
+    "commit": "6806285baa693aa11896f68bdb1b9d12d54ff779",
     "license": "MIT",
     "files": [
       {
@@ -95,12 +95,12 @@
   {
     "name": "mattpocock",
     "repository": "https://github.com/mattpocock/skills",
-    "commit": "abeeaf95660ba9e8b7c753eb38f441ca707a8823",
+    "commit": "558baad362af1352fb24c7998d758ba15ed8d581",
     "license": "MIT",
     "files": [
       {
         "path": "skills/engineering/implement/SKILL.md",
-        "sha256": "483bdc4ccf4ac31d86ac7beeaa0d0db80313e71e120bb8c59b3196ae5decd53d",
+        "sha256": "0e058861263cb768724e3bbe1a768e10e414268a3a3c617911cd9a8674f6ab69",
         "adaptedAs": [
           "halvard",
           "halvard-implement"
@@ -115,7 +115,7 @@
       },
       {
         "path": "skills/engineering/to-tickets/SKILL.md",
-        "sha256": "56ec23c5b2782785d4e65bff9e315b6d3aeb4ef977c174a219e99489fada1995",
+        "sha256": "d952e2e773ace0bf72e06356d37e375f06e7e89c6071668699b3f6dffb3543c1",
         "adaptedAs": [
           "halvard-spec"
         ]
@@ -136,35 +136,35 @@
       },
       {
         "path": "skills/engineering/tdd/SKILL.md",
-        "sha256": "5505d25bbaa8fc14a79e4d20163936958992a2995b7f1dd1d6197edc9ed722e0",
+        "sha256": "b180fc844c93498d5b159496f6b6a8c70c91fcf758119b3a1d3137d67c3c55de",
         "adaptedAs": [
           "halvard-test"
         ]
       },
       {
         "path": "skills/engineering/code-review/SKILL.md",
-        "sha256": "9c921a8d88138a41401d8897ca1bb852088ab1b7b605cdd04edc13e3e8aab6dd",
+        "sha256": "a3f74e069e9f8fc81fd11471dd16f4002f81bd7abb84c4879a4461b5f17bba81",
         "adaptedAs": [
           "halvard-review"
         ]
       },
       {
         "path": "skills/productivity/handoff/SKILL.md",
-        "sha256": "4cbb043950dad2ffd3662ff1a5a0b51ae676004b5cae10e3787e8ee7a4ee69d3",
+        "sha256": "b6976f8159ee2d55c4810f955bbf6e16183c80ffcaff6f9627c0d7b6fa96fb05",
         "adaptedAs": [
           "halvard-handoff"
         ]
       },
       {
         "path": "skills/engineering/setup-matt-pocock-skills/SKILL.md",
-        "sha256": "b01e05bfe8c323171275c6ceec78b12f1bd4c62dfd26c2cfe8be806d3883f1ed",
+        "sha256": "f127d9014f637ee69c6544477c81835fa675da82490e06aff6d3e6028092cacd",
         "adaptedAs": [
           "halvard-setup"
         ]
       },
       {
         "path": "scripts/check-frontmatter.mjs",
-        "sha256": "927bbb09063374f8a1ceca96c62543ce911ebc9fb407c03e1ac95ae75d60d0db",
+        "sha256": "118bf7a19ffdf0e94a6087dda66a7fc050fae8413f75852684472c9ff583aa91",
         "adaptedAs": [
           "tests/skills-frontmatter.test.ts"
         ]
@@ -178,28 +178,28 @@
       },
       {
         "path": "skills/productivity/grilling/SKILL.md",
-        "sha256": "a146842ed93ca43d833550fa9adf02e58cb63c83fea9d4b4522995b82242d4e2",
+        "sha256": "f0596f6b01bf15857a2f237f1243cb70e38663d6bf44f13955c83fb0263ca5bb",
         "adaptedAs": [
           "halvard-grill"
         ]
       },
       {
         "path": "skills/engineering/domain-modeling/SKILL.md",
-        "sha256": "7b925d7b1e341a2eeae33ad68a8a8c0ab889a38ddd22a7598e4c240e5a7556a3",
+        "sha256": "52fa37ac49e192742ebb8b58fae5cc32d06f6a634b02ea6ea546afbd704778a3",
         "adaptedAs": [
           "halvard-grill"
         ]
       },
       {
         "path": "skills/engineering/domain-modeling/GLOSSARY-FORMAT.md",
-        "sha256": "21dcc40cdec8e151a829b98ab1517c1867bc444e3665134a98c6983411996801",
+        "sha256": "479bb4d9cae0ef5cca8fa23ffb5ed5b1b93b41490878315551ceb0c727146cb6",
         "adaptedAs": [
           "halvard-grill"
         ]
       },
       {
         "path": "skills/engineering/domain-modeling/ADR-FORMAT.md",
-        "sha256": "944c92aa790e8fbdc9199640b170979abb8a34ba8d0fe18c2a01a63bce140ca0",
+        "sha256": "76f8be226ec34c6dbc298f6cdecade75f012b30001ff13cf0ca3a620761656b4",
         "adaptedAs": [
           "halvard-grill"
         ]
