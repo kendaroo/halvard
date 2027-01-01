@@ -13,8 +13,9 @@ Install development tools with npm ci. Source and tests are strict TypeScript in
 src/, bin/, scripts/ and tests/, and Node runs the .ts files directly: there is no
 build step. Use only erasable syntax (no enums, namespaces or parameter
 properties). npm run typecheck runs tsc without emit; npm test typechecks first.
-Keep .ts relative imports and shared src/types.ts contracts. Run npm test and
-verify-install before independent read-only review. Review changes against
+Prettier formats: npm run format fixes, and the gate and CI run npm run format:check.
+Keep .ts relative imports and shared src/types.ts contracts. Run npm run
+format:check, npm test and npm run verify-install before independent read-only review. Review changes against
 acceptance criteria and boundary/adversarial cases; fix findings before
 finalizing. Keep the Claude and Codex manifests consistent.
 
